@@ -14,7 +14,7 @@ name: Build desktop updates on free standard runners
       version:
         description: Existing draft release tag
         required: true
-        default: v1.4.0
+        default: v1.5.0
         type: string
 permissions:
   contents: write
@@ -183,8 +183,9 @@ jobs:
         \ upload \"$RELEASE_TAG\" build-desktop/DTF-Oversaetter-Windows-Setup.exe --repo nisvon/dtf-translator-updates --clobber\n\
         else\n  cp build-desktop/PDF-Translator-macos-15.zip build-desktop/DTF-Oversaetter-Mac.zip\n  gh release upload \"\
         $RELEASE_TAG\" build-desktop/DTF-Oversaetter-Mac.zip --repo nisvon/dtf-translator-updates --clobber\nfi\npython -c\
-        \ \"import pathlib,os,shutil; t=pathlib.Path('build-desktop')/('test-evidence-'+os.environ['TARGET_OS']); t.mkdir();\
-        \ [shutil.copy2(p,t/p.name) for p in pathlib.Path('build-desktop').glob('*.json')]; shutil.make_archive(str(t),'zip',t)\"\
+        \ \"import pathlib,json,os; p=pathlib.Path('build-desktop/release-provenance.json'); p.write_text(json.dumps({'source_commit':pathlib.Path('../.build/source.commit').read_text().strip(),'release':os.environ['RELEASE_TAG'],'platform':os.environ['TARGET_OS']},indent=2))\"\
+        \npython -c \"import pathlib,os,shutil; t=pathlib.Path('build-desktop')/('test-evidence-'+os.environ['TARGET_OS']);\
+        \ t.mkdir(); [shutil.copy2(p,t/p.name) for p in pathlib.Path('build-desktop').glob('*.json')]; shutil.make_archive(str(t),'zip',t)\"\
         \ngh release upload \"$RELEASE_TAG\" build-desktop/test-evidence-*.zip --repo nisvon/dtf-translator-updates --clobber\n"
     defaults:
       run:
