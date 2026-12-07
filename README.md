@@ -5,7 +5,7 @@ Installationsfiler og appopdateringer til Dansk Træplejeforening.
 [Hent den nyeste udgave](https://github.com/nisvon/dtf-translator-updates/releases/latest)
 
 - Windows: hent **DTF-Oversaetter-Windows-Setup.exe**.
-- Mac med Apple Silicon: hent **DTF-Oversaetter-Mac.zip**.
+- Mac med Apple Silicon og macOS 15.8.2 eller nyere: hent **DTF-Oversaetter-Mac.zip**.
 
 Fra version 1.4.0 søger appen efter opdateringer ved opstart. Vælg Download
 opdatering eller Senere. Download åbner i browseren. Afslut appen normalt,
