@@ -166,8 +166,14 @@ jobs:
         \ { Stop-Process -Id $app.Id -Force }\n}\n"
     - name: Archive Mac app preserving executable permissions
       if: runner.os == 'macOS'
-      run: ditto -c -k --sequesterRsrc --keepParent 'build-desktop/dist/PDF Translator.app' build-desktop/PDF-Translator-${{
+      run: 'ditto -c -k --norsrc --noextattr --keepParent ''build-desktop/dist/PDF Translator.app'' build-desktop/PDF-Translator-${{
         matrix.os }}.zip
+
+        ditto -x -k build-desktop/PDF-Translator-${{ matrix.os }}.zip build-desktop/archive-roundtrip
+
+        codesign --verify --deep --strict ''build-desktop/archive-roundtrip/PDF Translator.app''
+
+        '
     - name: Attach validated native build to draft release
       shell: bash
       env:
@@ -177,12 +183,12 @@ jobs:
       run: "set -euo pipefail\npython -c \"import json,subprocess,os; r=json.loads(subprocess.check_output(['gh','release','view',os.environ['RELEASE_TAG'],'--repo','nisvon/dtf-translator-updates','--json','isDraft']));\
         \ assert r['isDraft'], 'Only a draft may receive candidate builds'\"\nif [ \"$TARGET_OS\" = \"Windows\" ]; then\n\
         \  cp build-desktop/PDF-Translator-Windows-Setup.exe build-desktop/DTF-Oversaetter-Windows-Setup.exe\n  gh release\
-        \ upload \"$RELEASE_TAG\" build-desktop/DTF-Oversaetter-Windows-Setup.exe --repo nisvon/dtf-translator-updates\nelse\n\
-        \  cp build-desktop/PDF-Translator-macos-15.zip build-desktop/DTF-Oversaetter-Mac.zip\n  gh release upload \"$RELEASE_TAG\"\
-        \ build-desktop/DTF-Oversaetter-Mac.zip --repo nisvon/dtf-translator-updates\nfi\npython -c \"import pathlib,os,shutil;\
-        \ t=pathlib.Path('build-desktop')/('test-evidence-'+os.environ['TARGET_OS']); t.mkdir(); [shutil.copy2(p,t/p.name)\
-        \ for p in pathlib.Path('build-desktop').glob('*.json')]; shutil.make_archive(str(t),'zip',t)\"\ngh release upload\
-        \ \"$RELEASE_TAG\" build-desktop/test-evidence-*.zip --repo nisvon/dtf-translator-updates\n"
+        \ upload \"$RELEASE_TAG\" build-desktop/DTF-Oversaetter-Windows-Setup.exe --repo nisvon/dtf-translator-updates --clobber\n\
+        else\n  cp build-desktop/PDF-Translator-macos-15.zip build-desktop/DTF-Oversaetter-Mac.zip\n  gh release upload \"\
+        $RELEASE_TAG\" build-desktop/DTF-Oversaetter-Mac.zip --repo nisvon/dtf-translator-updates --clobber\nfi\npython -c\
+        \ \"import pathlib,os,shutil; t=pathlib.Path('build-desktop')/('test-evidence-'+os.environ['TARGET_OS']); t.mkdir();\
+        \ [shutil.copy2(p,t/p.name) for p in pathlib.Path('build-desktop').glob('*.json')]; shutil.make_archive(str(t),'zip',t)\"\
+        \ngh release upload \"$RELEASE_TAG\" build-desktop/test-evidence-*.zip --repo nisvon/dtf-translator-updates --clobber\n"
     defaults:
       run:
         working-directory: source
