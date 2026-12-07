@@ -160,7 +160,8 @@ jobs:
         \ OpenAI'])) { throw 'Native control window is unresponsive' }\n  [NativeWindowProof]::PostMessage($windows['Tilslut\
         \ OpenAI'],0x0010,[IntPtr]::Zero,[IntPtr]::Zero) | Out-Null\n  if (-not $app.WaitForExit(20000)) { throw 'Normal native-window\
         \ close did not stop application' }\n  if ($app.ExitCode -ne 0) { throw 'Native application returned a failure on\
-        \ normal close' }\n  @{passed=$true;installer_sha256=$digest;version='1.4.0';native_main_window=$true;first_run_connection_screen=$true;responsive=$true;normal_window_close=$true;api_key_present=$false;paid_api_calls=0}\
+        \ normal close' }\n  @{passed=$true;installer_sha256=$digest;version=(python -c \"import runpy; print(runpy.run_path('desktop/version.py')['VERSION'])\"\
+        );native_main_window=$true;first_run_connection_screen=$true;responsive=$true;normal_window_close=$true;api_key_present=$false;paid_api_calls=0}\
         \ | ConvertTo-Json | Set-Content build-desktop/installed-gui-test.json -Encoding utf8\n} finally {\n  if (-not $app.HasExited)\
         \ { Stop-Process -Id $app.Id -Force }\n}\n"
     - name: Archive Mac app preserving executable permissions
