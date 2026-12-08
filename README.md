@@ -15,7 +15,7 @@ placering. Tag backup af hele dokumentprofilen med appen lukket.
 
 Opdateringskontrollen kræver ikke GitHub-login og sender ingen dokumenter eller
 API-nøgler. GitHub modtager almindelige forbindelsesoplysninger som IP-adresse.
-Mac-appen er ad-hoc signeret, ikke Apple-notariseret. Windows-installeren er
+Mac-appen i version 1.5.1 er signeret med Developer ID og notariseret af Apple. Windows-installeren er
 usigneret og kræver WebView2 Runtime. Følg systemets normale godkendelsesproces.
 
 Application source is maintained separately in a private repository. The
