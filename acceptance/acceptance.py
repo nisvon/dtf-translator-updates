@@ -126,7 +126,7 @@ def run(live):
     if live and not key.startswith("sk-"):
         raise ValueError("No OpenAI test credential supplied")
     win32cred.CredWrite({"Type":win32cred.CRED_TYPE_GENERIC,"TargetName":VAULT,
-                         "CredentialBlob":key.encode("utf-16-le"),"UserName":"operator",
+                         "CredentialBlob":key,"UserName":"operator",
                          "Persist":win32cred.CRED_PERSIST_LOCAL_MACHINE},0)
     del key
     proc = None
