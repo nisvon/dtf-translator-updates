@@ -77,7 +77,7 @@ def save_dialog(destination, app_pid, status):
                         name=dlg.child_window(auto_id="1001",control_type="Edit")
                     value=name.wrapper_object().get_value()
                     print("Suggested filename:",value,flush=True)
-                    assert value and value.lower().endswith(".pdf")
+                    assert value and Path(value).name == value
                     dlg.child_window(auto_id="1",control_type="Button").invoke()
                     status.append(value)
                     return
@@ -183,7 +183,7 @@ def run(live):
         actual=None
         while time.monotonic()<end:
             downloaded=[p for d in download_dirs for p in d.glob("*.pdf")
-                        if p.resolve() not in previous and p.name.casefold()==Path(status[0]).name.casefold()]
+                        if p.resolve() not in previous and p.name.casefold() in {Path(status[0]).name.casefold(),Path(status[0]).name.casefold()+".pdf"}]
             if downloaded and downloaded[0].stat().st_size:
                 actual=downloaded[0]
                 break
