@@ -183,6 +183,10 @@ def run(live,upload_only=False):
     receipt.update(install())
     source = HERE / "one-page.pdf"
     receipt["source_pdf_sha256"] = sha(source)
+    assert receipt["source_pdf_sha256"] == receipt["fixture_sha256"], "PDF checkout changed the fixture bytes"
+    if upload_only:
+        from pypdf import PdfReader
+        assert len(PdfReader(source, strict=True).pages) == 1, "Invalid source PDF cross-reference"
     receipt["original"] = check_pdf(source,False)
     assert not PROFILE.exists(), "Windows profile must be new"
     key = os.environ.pop("TEST_OPENAI_KEY", "") if live else "sk-no-live-key-preflight"
@@ -210,7 +214,7 @@ def run(live,upload_only=False):
             page.click("#translate-button")
             time.sleep(2)
             print("Upload notice:",page.js("document.querySelector('#action-message').innerText"),flush=True)
-            page.wait("document.querySelector('[data-job-id]') || document.querySelector('#document-review[open]') || document.querySelector('#action-message.error')", "Upload acknowledgement missing",30)
+            page.wait("Boolean(document.querySelector('[data-job-id], #document-review[open], #action-message.error'))", "Upload acknowledgement missing",30)
             message=page.js("document.querySelector('#action-message').innerText")
             assert not page.js("!!document.querySelector('#action-message.error')"), message
             page.wait("document.querySelectorAll('[data-job-id]').length > 0","No uploaded job",15)
