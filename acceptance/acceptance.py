@@ -90,39 +90,75 @@ def save_dialog(destination, app_pid, status):
 
 def native_upload(page, source, pid):
     import psutil
-    import pythoncom
+    import win32con
+    from queue import Queue
+
+    path = str(source.resolve())
+    result = Queue()
+
     def select():
-        pythoncom.CoInitialize()
         try:
-            end=time.monotonic()+35
-            while time.monotonic()<end:
-                pids={p.pid for p in psutil.Process(pid).children(recursive=True)} | {pid}
-                handles=[]
-                def visit(h,_):
-                    if (win32gui.IsWindowVisible(h) and win32gui.GetClassName(h)=="#32770"
-                            and win32process.GetWindowThreadProcessId(h)[1] in pids
-                            and "open" in win32gui.GetWindowText(h).lower()):
-                        handles.append(h)
+            end = time.monotonic() + 40
+            observed = set()
+            while time.monotonic() < end:
+                pids = {p.pid for p in psutil.Process(pid).children(recursive=True)} | {pid}
+                handles = []
+
+                def visit(handle, _):
+                    if (win32gui.IsWindowVisible(handle)
+                            and win32gui.GetClassName(handle) == "#32770"
+                            and win32process.GetWindowThreadProcessId(handle)[1] in pids
+                            and win32gui.GetWindowText(handle).lower() == "open"):
+                        handles.append(handle)
                     return True
-                win32gui.EnumWindows(visit,None)
-                for h in handles:
-                    dlg=Desktop(backend="uia").window(handle=h)
-                    name=dlg.child_window(auto_id="FileNameControlHost").child_window(control_type="Edit")
-                    if not name.exists(timeout=.5):
-                        name=dlg.child_window(auto_id="1001",control_type="Edit")
-                    name.wrapper_object().set_edit_text(str(source.resolve()))
-                    dlg.child_window(auto_id="1",control_type="Button").invoke()
+
+                win32gui.EnumWindows(visit, None)
+                for dialog in handles:
+                    children = []
+                    win32gui.EnumChildWindows(dialog, lambda h, _: children.append(h) or True, None)
+                    descriptors = [(win32gui.GetClassName(h), win32gui.GetDlgCtrlID(h)) for h in children]
+                    state = tuple(descriptors)
+                    if state not in observed:
+                        observed.add(state)
+                        print("Open dialog child controls:", descriptors, flush=True)
+                    edits = []
+                    for h, (kind, control_id) in zip(children, descriptors):
+                        if kind.casefold() != "edit" or not win32gui.IsWindowVisible(h):
+                            continue
+                        parent = win32gui.GetParent(h)
+                        parent_id = win32gui.GetDlgCtrlID(parent)
+                        grandparent_id = win32gui.GetDlgCtrlID(win32gui.GetParent(parent))
+                        if control_id in (1152, 1001) or 1148 in (parent_id, grandparent_id):
+                            edits.append(h)
+                    if not edits:
+                        # Some versions expose a single visible filename edit with an internal id.
+                        visible = [h for h, (k, _) in zip(children, descriptors)
+                                   if k.casefold() == "edit" and win32gui.IsWindowVisible(h)]
+                        if len(visible) == 1:
+                            edits = visible
+                    ok = win32gui.GetDlgItem(dialog, win32con.IDOK)
+                    if not edits or not ok:
+                        time.sleep(.2)
+                        continue
+                    win32gui.SendMessage(edits[0], win32con.WM_SETTEXT, 0, path)
+                    win32gui.PostMessage(ok, win32con.BM_CLICK, 0, 0)
+                    result.put(True)
                     return
                 time.sleep(.25)
-        finally:
-            pythoncom.CoUninitialize()
-    helper=threading.Thread(target=select,daemon=True)
+            raise TimeoutError("Native Open control not found")
+        except Exception as error:
+            result.put(error)
+
+    helper = threading.Thread(target=select, daemon=True)
     helper.start()
     page.js("document.querySelector('#pdf-file').click()")
-    helper.join(40)
-    expected=source.stat().st_size
-    page.wait("document.querySelector('#pdf-file').files?.[0]?.size === "+str(expected),"Picker did not return the real PDF bytes",10)
-    print("Selected through the native Windows Open dialog",flush=True)
+    outcome = result.get(timeout=45)
+    if isinstance(outcome, Exception):
+        raise outcome
+    expected = source.stat().st_size
+    page.wait("document.querySelector('#pdf-file').files?.[0]?.size === " + str(expected),
+              "Picker did not return the real PDF bytes", 10)
+    print("Selected through the native Windows Open dialog", flush=True)
 
 
 def install():
@@ -174,12 +210,17 @@ def run(live,upload_only=False):
             page.click("#translate-button")
             time.sleep(2)
             print("Upload notice:",page.js("document.querySelector('#action-message').innerText"),flush=True)
-            page.wait("document.querySelector('[data-job-id]') || document.querySelector('#review-dialog[open]') || document.querySelector('#action-message.error')", "Upload acknowledgement missing",30)
+            page.wait("document.querySelector('[data-job-id]') || document.querySelector('#document-review[open]') || document.querySelector('#action-message.error')", "Upload acknowledgement missing",30)
             message=page.js("document.querySelector('#action-message').innerText")
             assert not page.js("!!document.querySelector('#action-message.error')"), message
             page.wait("document.querySelectorAll('[data-job-id]').length > 0","No uploaded job",15)
             if upload_only:
-                print("Fresh upload accepted by the installed app:",message,flush=True)
+                stored = list(PROFILE.rglob("source.pdf"))
+                assert len(stored) == 1 and sha(stored[0]) == sha(source), "Stored upload differs from selected PDF"
+                receipt.update(mode="upload-probe", native_picker=True, upload_notice=message,
+                               stored_pdf_sha256=sha(stored[0]))
+                (OUT / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
+                print("Fresh upload accepted by the installed app:", message, flush=True)
                 return
             print("One live upload accepted",flush=True)
         else:
