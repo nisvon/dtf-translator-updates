@@ -48,34 +48,44 @@ def check_pdf(path, translated):
 
 
 def save_dialog(destination, app_pid, status):
-    # Accept only the Save As dialog belonging to the installed application.
+    # Confirm the real native download, retaining the user-facing suggested filename.
     import psutil
-    end = time.monotonic() + 85
-    while time.monotonic() < end:
-        windows = []
-        pids = {p.pid for p in psutil.Process(app_pid).children(recursive=True)} | {app_pid}
-        def visit(hwnd, _):
-            if (win32gui.IsWindowVisible(hwnd) and win32gui.GetClassName(hwnd) == "#32770"
-                    and win32process.GetWindowThreadProcessId(hwnd)[1] in pids):
-                windows.append(hwnd)
-            return True
-        win32gui.EnumWindows(visit, None)
-        for h in windows:
-            if "save" not in win32gui.GetWindowText(h).lower():
-                continue
-            try:
-                dlg = Desktop(backend="uia").window(handle=h)
-                host = dlg.child_window(auto_id="FileNameControlHost").child_window(control_type="Edit")
-                if not host.exists(timeout=.5):
-                    host = dlg.child_window(auto_id="1001", control_type="Edit")
-                name = host.wrapper_object()
-                name.set_edit_text(str(destination))
-                dlg.child_window(auto_id="1", control_type="Button").invoke()
-                status.append("Save As")
-                return
-            except Exception:
-                pass
-        time.sleep(.3)
+    import pythoncom
+    pythoncom.CoInitialize()
+    try:
+        end=time.monotonic()+80
+        seen=set()
+        while time.monotonic()<end:
+            windows=[]
+            pids={p.pid for p in psutil.Process(app_pid).children(recursive=True)} | {app_pid}
+            def visit(hwnd,_):
+                if (win32gui.IsWindowVisible(hwnd) and win32gui.GetClassName(hwnd)=="#32770"
+                        and win32process.GetWindowThreadProcessId(hwnd)[1] in pids):
+                    windows.append(hwnd)
+                return True
+            win32gui.EnumWindows(visit,None)
+            for h in windows:
+                title=win32gui.GetWindowText(h)
+                if h not in seen:
+                    print("Native dialog:",title,flush=True)
+                    seen.add(h)
+                if "save" not in title.lower(): continue
+                try:
+                    dlg=Desktop(backend="uia").window(handle=h)
+                    name=dlg.child_window(auto_id="FileNameControlHost").child_window(control_type="Edit")
+                    if not name.exists(timeout=.5):
+                        name=dlg.child_window(auto_id="1001",control_type="Edit")
+                    value=name.wrapper_object().get_value()
+                    print("Suggested filename:",value,flush=True)
+                    assert value and value.lower().endswith(".pdf")
+                    dlg.child_window(auto_id="1",control_type="Button").invoke()
+                    status.append(value)
+                    return
+                except Exception as e:
+                    print("Download control:",type(e).__name__,flush=True)
+            time.sleep(.4)
+    finally:
+        pythoncom.CoUninitialize()
 
 
 def install():
@@ -157,15 +167,35 @@ def run(live):
         page.wait("!document.querySelector('#review-download').hidden","Approved download unavailable")
         receipt["approved"]=True
         output=OUT/("approved.pdf" if live else "preflight.pdf")
+        import winreg,shutil
+        download_dirs={Path.home()/"Downloads",Path.cwd(),OUT}
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders") as folders:
+            value=winreg.QueryValueEx(folders,'{374DE290-123F-4565-9164-39C4925E467B}')[0]
+            download_dirs.add(Path(os.path.expandvars(value)))
+        previous={p.resolve() for d in download_dirs for p in d.glob("*.pdf")}
         status=[]
         helper=threading.Thread(target=save_dialog,args=(output.resolve(),proc.pid,status),daemon=True)
         helper.start()
         page.click("#review-download")
         helper.join(90)
         assert status, "No native Save As confirmation"
-        end=time.monotonic()+30
-        while not output.exists() and time.monotonic()<end:
-            time.sleep(.2)
+        end=time.monotonic()+45
+        actual=None
+        while time.monotonic()<end:
+            downloaded=[p for d in download_dirs for p in d.glob("*.pdf")
+                        if p.resolve() not in previous and p.name.casefold()==Path(status[0]).name.casefold()]
+            if downloaded and downloaded[0].stat().st_size:
+                actual=downloaded[0]
+                break
+            time.sleep(.3)
+        if not actual:
+            for d in download_dirs:
+                print("New PDF files at", d.name, [p.name for p in d.glob("*.pdf") if p.resolve() not in previous],flush=True)
+            raise AssertionError("Windows did not write the file confirmed in Save As")
+        print("Saved by the installed app:",actual.name,flush=True)
+        receipt["suggested_filename"]=status[0]
+        if actual.resolve()!=output.resolve():
+            shutil.copyfile(actual,output)
         receipt["downloaded"]=check_pdf(output,True)
         receipt["download_sha256"]=sha(output)
         assert receipt["initial_danish_heading"].casefold() not in receipt["downloaded"]["regular_text"].casefold()
@@ -183,6 +213,12 @@ def run(live):
         (OUT/"receipt.json").write_text(json.dumps(receipt,ensure_ascii=False,indent=2),encoding="utf-8")
         print(json.dumps(receipt,ensure_ascii=True),flush=True)
     except Exception:
+        if live:
+            from checkpoint import save
+            try:
+                save(PROFILE, OUT/"synthetic-job.enc")
+            except Exception as checkpoint_error:
+                print("Unable to preserve synthetic job:",type(checkpoint_error).__name__,flush=True)
         if 'page' in locals():
             try:
                 for selector in ("#review-status", "#review-notice", "#jobs"):
