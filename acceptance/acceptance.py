@@ -15,7 +15,7 @@ import fitz
 import win32cred
 import win32gui
 import win32process
-from playwright.sync_api import sync_playwright
+from desktop_ui import workspace
 from pywinauto import Desktop
 
 HERE = Path(__file__).resolve().parent
@@ -78,26 +78,6 @@ def save_dialog(destination, app_pid, status):
         time.sleep(.3)
 
 
-def workspace(pw, proc):
-    end = time.monotonic() + 95
-    while time.monotonic() < end:
-        assert proc.poll() is None, "installed GUI exited during initialisation"
-        try:
-            with urlopen("http://127.0.0.1:9347/json/list", timeout=1) as r:
-                targets = json.load(r)
-            if any(t.get("url","").startswith("http://127.0.0.1:") for t in targets):
-                break
-        except OSError:
-            pass
-        time.sleep(.4)
-    else:
-        raise RuntimeError("The installed WebView2 workspace did not open")
-    browser = pw.chromium.connect_over_cdp("http://127.0.0.1:9347",is_local=True)
-    page = next(p for c in browser.contexts for p in c.pages if p.url.startswith("http://127.0.0.1:"))
-    page.locator("#pdf-file").wait_for(state="attached",timeout=30000)
-    return browser,page
-
-
 def install():
     package = next((Path.cwd() / "package").glob("*komplet.zip"))
     expected = json.loads((HERE / "build.json").read_text())
@@ -135,86 +115,78 @@ def run(live):
         PROFILE.mkdir()
         (PROFILE/".automatic-layout-local").write_text("automatic-layout-local-v1\n", encoding="utf-8")
         (PROFILE/"settings.json").write_text(json.dumps({"budget_usd":.20,"auto_model":False}),encoding="utf-8")
+        if not live:
+            with zipfile.ZipFile(HERE/"saved-example.zip") as z:
+                z.extractall(PROFILE)
         local_env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-address=127.0.0.1 --remote-debugging-port=9347")
         proc = subprocess.Popen([str(INSTALL/"PDFTranslator.exe")],env=local_env)
-        with sync_playwright() as pw:
-            browser,page = workspace(pw,proc)
-            print("Installed workspace ready",flush=True)
-            page.locator("#pdf-file").set_input_files(source)
-            if live:
-                page.get_by_role("button",name="Oversæt til dansk").click()
-                print("One live upload submitted",flush=True)
-                page.locator("#review-image").wait_for(state="visible",timeout=240000)
-                page.locator("#review-layout").click()
-                options=page.locator("#layout-items option")
-                options.first.wait_for(state="attached",timeout=15000)
-                heading=None
-                for item in options.all():
-                    value=item.inner_text().strip()
-                    if "plant" in value.casefold() and "før" not in value.casefold() and not value.endswith("."):
-                        heading=(item.get_attribute("value"),value)
-                        break
-                assert heading and heading[1] not in ("Tree planting",EDIT), options.all_text_contents()
-                page.locator("#layout-items").select_option(heading[0])
-                page.locator("#layout-text").fill(EDIT)
-                page.locator("#layout-text").press("Tab")
-                page.locator("#layout-save").click()
-                page.wait_for_function("document.querySelectorAll('#review-version option').length === 2",timeout=60000)
-                receipt["initial_danish_heading"]=heading[1]
-                page.locator("#review-layout").click()
-                page.locator("#layout-items option").filter(has_text=EDIT).first.wait_for(state="attached",timeout=15000)
-                page.locator("#layout-close").click()
-                print("Edited version saved and reopened",flush=True)
-                page.locator("#review-approve").click()
-                if page.locator("#review-ack").is_visible() and not page.locator("#review-download").is_visible():
-                    body=page.locator("#review-issues").inner_text() if page.locator("#review-issues").count() else ""
-                    print("Editorial controls:",body[:1200],flush=True)
-                    # Inspect actual edited geometry and draft text prior to manual acceptance.
-                    pdfs=list(PROFILE.glob("jobs/*/review/versions/*/processor/diagnostic.pdf"))
-                    assert any(doc_has_edit(p) for p in pdfs)
-                    page.locator("#review-ack").check()
-                    page.locator("#review-approve").click()
-                link=page.locator("#review-download")
-                link.wait_for(state="visible",timeout=30000)
-                output=OUT/"approved.pdf"
-            else:
-                # A local copy of the input exercises the native Save As dialog with no API calls.
-                page.evaluate("""() => {let a=document.createElement('a');a.id='probe-download';a.download='probe.pdf';a.href=URL.createObjectURL(document.querySelector('#pdf-file').files[0]);a.textContent='Save fixture';document.body.prepend(a);}""")
-                link=page.locator("#probe-download")
-                output=OUT/"preflight.pdf"
-            # Let the product own the download and open the Windows Save As dialog.
-            cdp=browser.new_browser_cdp_session()
-            cdp.send("Browser.setDownloadBehavior",{"behavior":"default"})
-            status=[]
-            helper=threading.Thread(target=save_dialog,args=(output.resolve(),proc.pid,status),daemon=True)
-            helper.start()
-            link.click(no_wait_after=True,timeout=20000)
-            helper.join(90)
-            assert status, "No native Save As confirmation"
-            end=time.monotonic()+30
-            while not output.exists() and time.monotonic()<end:
-                time.sleep(.2)
-            receipt["downloaded"]=check_pdf(output,live)
-            receipt["download_sha256"]=sha(output)
-            if live:
-                assert receipt["initial_danish_heading"] not in receipt["downloaded"]["regular_text"]
-                paid = {}
-                for p in PROFILE.rglob("*.response.json"):
-                    reservation=p.with_name(p.name.replace(".response.json",".started.json"))
-                    if not reservation.exists(): continue
-                    request=json.loads(reservation.read_text(encoding="utf-8"))
-                    usage=json.loads(p.read_text(encoding="utf-8")).get("usage",{})
-                    if request.get("provider")=="openai" and usage.get("output_tokens",0)>0:
-                        paid[p.name]=[request["model"],usage["input_tokens"],usage["output_tokens"]]
-                assert paid, "No successful live OpenAI usage receipt"
-                receipt["openai_requests"]=list(paid.values())
+        page = workspace(proc)
+        print("Installed workspace ready",flush=True)
+        if live:
+            page.upload(source)
+            page.click("#translate-button")
+            print("One live upload submitted",flush=True)
+        else:
+            page.click("button[data-focus-key$=':review']")
+        page.wait("document.querySelector('#review-image')?.naturalWidth > 0 && !document.querySelector('#review-image').hidden", "Danish draft did not appear",240)
+        print("Danish draft appeared",flush=True)
+        page.click("#review-layout")
+        page.wait("document.querySelectorAll('#layout-items option').length","Page editor did not open")
+        options=page.options()
+        heading=next(((k,v) for k,v in options if 'plant' in v.casefold() and 'før' not in v.casefold()
+                      and v not in ('Tree planting',EDIT) and not v.endswith('.')),None)
+        assert heading, options
+        page.js(f"(()=>{{let e=document.querySelector('#layout-items'); e.value={json.dumps(heading[0])};e.dispatchEvent(new Event('change',{{bubbles:true}}));}})()")
+        assert page.js("document.querySelector('#layout-text').value")==heading[1]
+        page.js(f"(()=>{{let e=document.querySelector('#layout-text');e.value={json.dumps(EDIT)};e.dispatchEvent(new Event('change',{{bubbles:true}}));}})()")
+        page.click("#layout-save")
+        page.wait("document.querySelectorAll('#review-version option').length===2 && !document.querySelector('#layout-editor').open","Failed to save edited version")
+        page.click("#review-layout")
+        page.wait("Array.from(document.querySelectorAll('#layout-items option')).some(o=>o.textContent==="+json.dumps(EDIT)+")","Reopened editor missing saved title")
+        page.click("#layout-close")
+        receipt["initial_danish_heading"]=heading[1]
+        print("Edited version saved and reopened",flush=True)
+        page.click("#review-approve")
+        page.wait("!document.querySelector('#review-download').hidden || !document.querySelector('#review-ack-label').hidden","Neither approval nor editorial review became available")
+        if page.js("document.querySelector('#review-download').hidden"):
+            print("Editorial controls:", page.js("document.querySelector('#review-issues').innerText")[:800], flush=True)
+            pdfs=list(PROFILE.glob("jobs/*/review/versions/*/diagnostic.pdf"))+list(PROFILE.glob("jobs/*/review/versions/*/processor/diagnostic.pdf"))
+            assert any(doc_has_edit(p) for p in pdfs), "Draft could not be verified before editorial approval"
+            page.click("#review-ack")
+            page.click("#review-approve")
+        page.wait("!document.querySelector('#review-download').hidden","Approved download unavailable")
+        receipt["approved"]=True
+        output=OUT/("approved.pdf" if live else "preflight.pdf")
+        status=[]
+        helper=threading.Thread(target=save_dialog,args=(output.resolve(),proc.pid,status),daemon=True)
+        helper.start()
+        page.click("#review-download")
+        helper.join(90)
+        assert status, "No native Save As confirmation"
+        end=time.monotonic()+30
+        while not output.exists() and time.monotonic()<end:
+            time.sleep(.2)
+        receipt["downloaded"]=check_pdf(output,True)
+        receipt["download_sha256"]=sha(output)
+        assert receipt["initial_danish_heading"].casefold() not in receipt["downloaded"]["regular_text"].casefold()
+        if live:
+            paid = {}
+            for p in PROFILE.rglob("*.response.json"):
+                reservation=p.with_name(p.name.replace(".response.json",".started.json"))
+                if not reservation.exists(): continue
+                request=json.loads(reservation.read_text(encoding="utf-8"))
+                usage=json.loads(p.read_text(encoding="utf-8")).get("usage",{})
+                if request.get("provider")=="openai" and usage.get("output_tokens",0)>0:
+                    paid[p.name]=[request["model"],usage["input_tokens"],usage["output_tokens"]]
+            assert paid, "No successful live OpenAI usage receipt"
+            receipt["openai_requests"]=list(paid.values())
         (OUT/"receipt.json").write_text(json.dumps(receipt,ensure_ascii=False,indent=2),encoding="utf-8")
         print(json.dumps(receipt,ensure_ascii=True),flush=True)
     except Exception:
         if 'page' in locals():
             try:
                 for selector in ("#review-status", "#review-notice", "#jobs"):
-                    print(selector, page.locator(selector).first.inner_text(timeout=1200)[:1200], flush=True)
+                    print(selector, page.js("document.querySelector("+json.dumps(selector)+")?.innerText") or "", flush=True)
             except Exception:
                 pass
         raise
