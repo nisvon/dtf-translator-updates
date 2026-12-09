@@ -182,7 +182,7 @@ def install():
 
 def run(live,upload_only=False):
     OUT.mkdir(exist_ok=True)
-    receipt = {"mode": "live" if live else "preflight", "version":"1.7.0"}
+    receipt = {"mode": "live" if live else "preflight", "version":"1.7.1"}
     receipt.update(install())
     source = HERE / "one-page.pdf"
     receipt["source_pdf_sha256"] = sha(source)

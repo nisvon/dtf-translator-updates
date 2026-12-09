@@ -1,5 +1,5 @@
 {
-  "installer": "4662d52082a725354cd903513767fe04e0322e90ff7b0bdee12b6380518b2746",
+  "installer": "35d03d97fdec0c124292aa46eb7edd6e722a44e0ccec8f58f71a0cf302375e8e",
   "fixture_sha256": "2064e8f6d65ea74638656cf0149b96acaefe7bcea1e6dc822da15ed4e9290185",
-  "zip": "eb0268cbe3ab2dd27804c6121d46a9d866da28d6c47eccdd3a22f0c591435b46"
+  "version": "1.7.1"
 }
