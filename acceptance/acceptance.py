@@ -38,8 +38,8 @@ def check_pdf(path, translated):
         assert len(doc) == 1
         spans = [s for b in doc[0].get_text("dict")["blocks"] if "lines" in b
                  for line in b["lines"] for s in line["spans"] if s["text"].strip()]
-    heavy = [s["text"].strip() for s in spans if s["flags"] & 16 or "bold" in s["font"].lower()]
-    regular = " ".join(s["text"].strip() for s in spans if not (s["flags"] & 16 or "bold" in s["font"].lower()))
+    heavy = [" ".join(s["text"].split()) for s in spans if s["flags"] & 16 or "bold" in s["font"].lower()]
+    regular = " ".join(" ".join(s["text"].split()) for s in spans if not (s["flags"] & 16 or "bold" in s["font"].lower()))
     assert (BOLD.fullmatch(" ".join(heavy)) if translated else heavy == ["root ball"]), heavy
     if translated:
         assert EDIT in regular and "vand" in regular.lower() and "plant" in regular.replace(EDIT,"").lower(), regular
