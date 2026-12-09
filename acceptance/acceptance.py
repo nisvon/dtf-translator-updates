@@ -239,7 +239,9 @@ def run(live,upload_only=False):
         assert heading, options
         page.js(f"(()=>{{let e=document.querySelector('#layout-items'); e.value={json.dumps(heading[0])};e.dispatchEvent(new Event('change',{{bubbles:true}}));}})()")
         assert page.js("document.querySelector('#layout-text').value")==heading[1]
-        page.js(f"(()=>{{let e=document.querySelector('#layout-text');e.value={json.dumps(EDIT)};e.dispatchEvent(new Event('change',{{bubbles:true}}));}})()")
+        page.js(f"(()=>{{let e=document.querySelector('#layout-text');e.value={json.dumps(EDIT)};e.dispatchEvent(new Event('input',{{bubbles:true}}));}})()")
+        from verify_edits import format_selection, check_chat_undo, check_heading
+        format_selection(page)
         page.click("#layout-save")
         page.wait("document.querySelectorAll('#review-version option').length===2 && !document.querySelector('#layout-editor').open","Failed to save edited version")
         page.click("#review-layout")
@@ -247,6 +249,8 @@ def run(live,upload_only=False):
         page.click("#layout-close")
         receipt["initial_danish_heading"]=heading[1]
         print("Edited version saved and reopened",flush=True)
+        check_chat_undo(page,PROFILE)
+        receipt["page_undo"]=receipt["chat_undo"]=True
         page.click("#review-approve")
         page.wait("!document.querySelector('#review-download').hidden || !document.querySelector('#review-ack-label').hidden","Neither approval nor editorial review became available")
         if page.js("document.querySelector('#review-download').hidden"):
@@ -288,6 +292,7 @@ def run(live,upload_only=False):
         if actual.resolve()!=output.resolve():
             shutil.copyfile(actual,output)
         receipt["downloaded"]=check_pdf(output,True)
+        check_heading(output,"light")
         receipt["download_sha256"]=sha(output)
         assert receipt["initial_danish_heading"].casefold() not in receipt["downloaded"]["regular_text"].casefold()
         if live:

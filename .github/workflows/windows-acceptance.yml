@@ -25,8 +25,8 @@ jobs:
         run: gh release download v1.6.4 -R nisvon/dtf-translator-updates -p DTF-Oversaetter-1.6.4-komplet.zip -D package
       - name: Set up independent PDF inspection and desktop test tools
         run: python -m pip install websocket-client==1.8.0 PyMuPDF==1.26.7 pypdf==6.10.0 pywinauto==0.6.9 pywin32==312 psutil==7.2.2 cryptography==46.0.5
-      - name: Verify native Windows file picker and upload with a dummy key
-        run: python -X utf8 acceptance/acceptance.py upload-probe
+      - name: Test word styling, undo and the downloaded PDF on Windows
+        run: python -X utf8 acceptance/acceptance.py preflight
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -36,4 +36,4 @@ jobs:
           path: |
             proof/receipt.json
             proof/approved.pdf
-            proof/synthetic-job.enc
+            proof/preflight.pdf
