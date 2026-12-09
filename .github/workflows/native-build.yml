@@ -36,7 +36,7 @@ jobs:
       shell: bash
       working-directory: ${{ github.workspace }}
       env:
-        BUILD_SOURCE_KEY: ${{ secrets.BUILD_SOURCE_KEY }}
+        BUILD_SOURCE_KEY: ${{ secrets.BUILD_SOURCE_KEY_WINDOWS_171 }}
         RELEASE_TAG: ${{ inputs.version }}
       run: 'set -euo pipefail
 
@@ -103,7 +103,7 @@ jobs:
 
         if ($setup.ExitCode -ne 0) { throw ''Installer failed'' }
 
-        $test = Start-Process -FilePath "$install/PDFTranslator.exe" -ArgumentList ''--self-test'', "$pwd/build-desktop/installed-test.json"
+        $test = Start-Process -FilePath "$install/PDFTranslator.exe" -ArgumentList ''--self-test'', "$pwd/build-desktop/installed-test.json", ''--check-tls''
         -Wait -PassThru
 
         if ($test.ExitCode -ne 0) { throw ''Installed executable test failed'' }
