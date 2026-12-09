@@ -88,6 +88,43 @@ def save_dialog(destination, app_pid, status):
         pythoncom.CoUninitialize()
 
 
+def native_upload(page, source, pid):
+    import psutil
+    import pythoncom
+    def select():
+        pythoncom.CoInitialize()
+        try:
+            end=time.monotonic()+35
+            while time.monotonic()<end:
+                pids={p.pid for p in psutil.Process(pid).children(recursive=True)} | {pid}
+                handles=[]
+                def visit(h,_):
+                    if (win32gui.IsWindowVisible(h) and win32gui.GetClassName(h)=="#32770"
+                            and win32process.GetWindowThreadProcessId(h)[1] in pids
+                            and "open" in win32gui.GetWindowText(h).lower()):
+                        handles.append(h)
+                    return True
+                win32gui.EnumWindows(visit,None)
+                for h in handles:
+                    dlg=Desktop(backend="uia").window(handle=h)
+                    name=dlg.child_window(auto_id="FileNameControlHost").child_window(control_type="Edit")
+                    if not name.exists(timeout=.5):
+                        name=dlg.child_window(auto_id="1001",control_type="Edit")
+                    name.wrapper_object().set_edit_text(str(source.resolve()))
+                    dlg.child_window(auto_id="1",control_type="Button").invoke()
+                    return
+                time.sleep(.25)
+        finally:
+            pythoncom.CoUninitialize()
+    helper=threading.Thread(target=select,daemon=True)
+    helper.start()
+    page.js("document.querySelector('#pdf-file').click()")
+    helper.join(40)
+    expected=source.stat().st_size
+    page.wait("document.querySelector('#pdf-file').files?.[0]?.size === "+str(expected),"Picker did not return the real PDF bytes",10)
+    print("Selected through the native Windows Open dialog",flush=True)
+
+
 def install():
     package = next((Path.cwd() / "package").glob("*komplet.zip"))
     expected = json.loads((HERE / "build.json").read_text())
@@ -104,7 +141,7 @@ def install():
     return expected
 
 
-def run(live):
+def run(live,upload_only=False):
     OUT.mkdir(exist_ok=True)
     receipt = {"mode": "live" if live else "preflight", "version":"1.6.4"}
     receipt.update(install())
@@ -125,17 +162,26 @@ def run(live):
         PROFILE.mkdir()
         (PROFILE/".automatic-layout-local").write_text("automatic-layout-local-v1\n", encoding="utf-8")
         (PROFILE/"settings.json").write_text(json.dumps({"budget_usd":.20,"auto_model":False}),encoding="utf-8")
-        if not live:
+        if not live and not upload_only:
             with zipfile.ZipFile(HERE/"saved-example.zip") as z:
                 z.extractall(PROFILE)
         local_env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-address=127.0.0.1 --remote-debugging-port=9347")
         proc = subprocess.Popen([str(INSTALL/"PDFTranslator.exe")],env=local_env)
         page = workspace(proc)
         print("Installed workspace ready",flush=True)
-        if live:
-            page.upload(source)
+        if live or upload_only:
+            native_upload(page,source,proc.pid)
             page.click("#translate-button")
-            print("One live upload submitted",flush=True)
+            time.sleep(2)
+            print("Upload notice:",page.js("document.querySelector('#action-message').innerText"),flush=True)
+            page.wait("document.querySelector('[data-job-id]') || document.querySelector('#review-dialog[open]') || document.querySelector('#action-message.error')", "Upload acknowledgement missing",30)
+            message=page.js("document.querySelector('#action-message').innerText")
+            assert not page.js("!!document.querySelector('#action-message.error')"), message
+            page.wait("document.querySelectorAll('[data-job-id]').length > 0","No uploaded job",15)
+            if upload_only:
+                print("Fresh upload accepted by the installed app:",message,flush=True)
+                return
+            print("One live upload accepted",flush=True)
         else:
             page.click("button[data-focus-key$=':review']")
         page.wait("document.querySelector('#review-image')?.naturalWidth > 0 && !document.querySelector('#review-image').hidden", "Danish draft did not appear",240)
@@ -221,7 +267,7 @@ def run(live):
                 print("Unable to preserve synthetic job:",type(checkpoint_error).__name__,flush=True)
         if 'page' in locals():
             try:
-                for selector in ("#review-status", "#review-notice", "#jobs"):
+                for selector in ("#action-message", "#selected-file", "#connection", "#review-status", "#review-notice", "#jobs"):
                     print(selector, page.js("document.querySelector("+json.dumps(selector)+")?.innerText") or "", flush=True)
             except Exception:
                 pass
@@ -241,4 +287,4 @@ def doc_has_edit(path):
 
 
 if __name__=="__main__":
-    run(sys.argv[1]=="live")
+    run(sys.argv[1]=="live",sys.argv[1]=="upload-probe")
