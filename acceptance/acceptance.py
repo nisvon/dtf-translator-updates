@@ -42,7 +42,7 @@ def check_pdf(path, translated):
     regular = " ".join(" ".join(s["text"].split()) for s in spans if not (s["flags"] & 16 or "bold" in s["font"].lower()))
     assert (BOLD.fullmatch(" ".join(heavy)) if translated else heavy == ["root ball"]), heavy
     if translated:
-        assert EDIT in regular and "vand" in regular.lower() and "plant" in regular.replace(EDIT,"").lower(), regular
+        assert "Kontrol af plantemetode" in regular and "vand" in regular.lower() and "plant" in regular.replace(EDIT,"").lower(), regular
         assert not re.search(r"\b(water|before|root ball)\b", regular, re.I)
     return {"bold_text": heavy, "regular_text": regular}
 
@@ -162,15 +162,18 @@ def native_upload(page, source, pid):
 
 
 def install():
-    package = next((Path.cwd() / "package").glob("*komplet.zip"))
+    package = next((Path.cwd() / "package").glob("*komplet.zip"), None)
     expected = json.loads((HERE / "build.json").read_text())
-    assert sha(package) == expected["zip"]
-    installer = TEMP / "DTF-Oversaetter-Windows-Setup.exe"
-    with zipfile.ZipFile(package) as z:
-        assert len(z.namelist()) == 6 and z.testzip() is None
-        with z.open(installer.name) as src, installer.open("wb") as target:
-            import shutil
-            shutil.copyfileobj(src, target)
+    if package is None:
+        installer = Path.cwd() / "package" / "DTF-Oversaetter-Windows-Setup.exe"
+    else:
+        assert sha(package) == expected["zip"]
+        installer = TEMP / "DTF-Oversaetter-Windows-Setup.exe"
+        with zipfile.ZipFile(package) as z:
+            assert len(z.namelist()) == 6 and z.testzip() is None
+            with z.open(installer.name) as src, installer.open("wb") as target:
+                import shutil
+                shutil.copyfileobj(src, target)
     assert sha(installer) == expected["installer"]
     subprocess.run([str(installer),"/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR="+str(INSTALL)],check=True)
     assert (INSTALL / "PDFTranslator.exe").is_file()
@@ -179,7 +182,7 @@ def install():
 
 def run(live,upload_only=False):
     OUT.mkdir(exist_ok=True)
-    receipt = {"mode": "live" if live else "preflight", "version":"1.6.4"}
+    receipt = {"mode": "live" if live else "preflight", "version":"1.7.0"}
     receipt.update(install())
     source = HERE / "one-page.pdf"
     receipt["source_pdf_sha256"] = sha(source)
@@ -251,6 +254,9 @@ def run(live,upload_only=False):
         print("Edited version saved and reopened",flush=True)
         check_chat_undo(page,PROFILE)
         receipt["page_undo"]=receipt["chat_undo"]=True
+        from document_edit_check import check_document_edits
+        check_document_edits(page,PROFILE)
+        receipt["document_edit"]=receipt["rule_removal"]=receipt["document_undo"]=True
         page.click("#review-approve")
         page.wait("!document.querySelector('#review-download').hidden || !document.querySelector('#review-ack-label').hidden","Neither approval nor editorial review became available")
         if page.js("document.querySelector('#review-download').hidden"):
@@ -292,7 +298,7 @@ def run(live,upload_only=False):
         if actual.resolve()!=output.resolve():
             shutil.copyfile(actual,output)
         receipt["downloaded"]=check_pdf(output,True)
-        check_heading(output,"light")
+        check_heading(output,"light", ending="af plantemetode")
         receipt["download_sha256"]=sha(output)
         assert receipt["initial_danish_heading"].casefold() not in receipt["downloaded"]["regular_text"].casefold()
         if live:

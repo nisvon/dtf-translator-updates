@@ -21,10 +21,10 @@ def document_fonts(file):
                 for line in block.get("lines",[]) for s in line["spans"] if s["text"].strip()]
 
 
-def check_heading(file, style):
+def check_heading(file, style, ending="af plantning"):
     spans=document_fonts(file)
     assert any(s=='Kontrol' and style in f for s,f in spans),spans
-    assert any('af plantning' in s and 'light' not in f and 'bold' not in f for s,f in spans),spans
+    assert any(ending in s and 'light' not in f and 'bold' not in f for s,f in spans),spans
     return spans
 
 
