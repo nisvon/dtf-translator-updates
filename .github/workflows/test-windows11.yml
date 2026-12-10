@@ -1,0 +1,39 @@
+name: Windows 11 ARM compatibility
+on:
+  push:
+    branches: ['qa/windows11-setup-20261210']
+permissions: {}
+jobs:
+  installed:
+    runs-on: windows-11-arm
+    timeout-minutes: 12
+    steps:
+      - name: Install exact x64 download and test on Windows 11
+        shell: pwsh
+        run: |
+          $uri = 'https://github.com/nisvon/dtf-translator-updates/releases/download/v1.7.1/DTF-Oversaetter-Windows-Setup.exe'
+          $file = Join-Path $env:RUNNER_TEMP setup.exe
+          curl.exe -fsSL --retry 3 $uri -o $file
+          if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+          $hash = (Get-FileHash $file -Algorithm SHA256).Hash
+          if ($hash -ne '35d03d97fdec0c124292aa46eb7edd6e722a44e0ccec8f58f71a0cf302375e8e') { throw 'Installer mismatch' }
+          $os = (Get-CimInstance Win32_OperatingSystem).Caption
+          $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+          $sig = (Get-AuthenticodeSignature $file).Status.ToString()
+          Write-Host "Operating system $os, architecture $arch, installer signature $sig"
+          $dir = Join-Path $env:RUNNER_TEMP dtf
+          $setup = Start-Process $file -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dir" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Setup failed $($setup.ExitCode)" }
+          $report = Join-Path $pwd win11.json
+          $app = Start-Process "$dir/PDFTranslator.exe" -ArgumentList '--self-test',$report,'--check-tls' -Wait -PassThru
+          $r = Get-Content -Raw $report | ConvertFrom-Json
+          $r | Add-Member -NotePropertyMembers @{os=$os;arch=$arch;signature=$sig;installer=$hash}
+          $r | ConvertTo-Json -Depth 10 | Set-Content $report
+          $r | Select-Object passed,stage,os,arch,signature,invalid_setup_key_rejected_with_account_action,real_neural_child,native_windows_vault_roundtrip_and_replacement | ConvertTo-Json
+          if ($app.ExitCode -ne 0 -or !$r.passed -or !$r.invalid_setup_key_rejected_with_account_action) { throw 'Installed Windows 11 self-test failed' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: windows-11-result
+          path: win11.json
+          retention-days: 1
