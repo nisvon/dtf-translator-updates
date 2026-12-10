@@ -212,10 +212,18 @@ def run(live,upload_only=False):
         proc = subprocess.Popen([str(INSTALL/"PDFTranslator.exe")],env=local_env)
         page = workspace(proc)
         print("Installed workspace ready",flush=True)
+        if upload_only:
+            import fitz
+            expanded = TEMP / "Windows upload and cancel.pdf"
+            with fitz.open(source) as one, fitz.open() as many:
+                for _ in range(35):
+                    many.insert_pdf(one)
+                many.save(expanded)
+            source = expanded
         if live or upload_only:
             native_upload(page,source,proc.pid)
             page.click("#translate-button")
-            time.sleep(2)
+            if not upload_only: time.sleep(2)
             print("Upload notice:",page.js("document.querySelector('#action-message').innerText"),flush=True)
             page.wait("Boolean(document.querySelector('[data-job-id], #document-review[open], #action-message.error'))", "Upload acknowledgement missing",30)
             message=page.js("document.querySelector('#action-message').innerText")
@@ -224,7 +232,11 @@ def run(live,upload_only=False):
             if upload_only:
                 stored = list(PROFILE.rglob("source.pdf"))
                 assert len(stored) == 1 and sha(stored[0]) == sha(source), "Stored upload differs from selected PDF"
-                receipt.update(mode="upload-probe", native_picker=True, upload_notice=message,
+                page.wait("Array.from(document.querySelectorAll('#jobs button,#review-cancel')).some(b=>b.textContent.includes('Annuller oversættelse') && !b.disabled && b.getClientRects().length)", "Cancel action missing", 30)
+                page.js("Array.from(document.querySelectorAll('#jobs button,#review-cancel')).find(b=>b.textContent.includes('Annuller oversættelse') && !b.disabled && b.getClientRects().length).click()")
+                page.wait("document.querySelector('#jobs').innerText.toLowerCase().includes('annulleret')","Cancellation was not reflected in the document list",90)
+                assert stored[0].is_file() and sha(stored[0])==sha(source)
+                receipt.update(mode="upload-probe",cancelled=True,retained_original=True, native_picker=True, upload_notice=message,
                                stored_pdf_sha256=sha(stored[0]))
                 (OUT / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
                 print("Fresh upload accepted by the installed app:", message, flush=True)
@@ -301,6 +313,19 @@ def run(live,upload_only=False):
         check_heading(output,"light", ending="af plantemetode")
         receipt["download_sha256"]=sha(output)
         assert receipt["initial_danish_heading"].casefold() not in receipt["downloaded"]["regular_text"].casefold()
+        page.socket.close()
+        def close_launcher(hwnd, _):
+            if win32process.GetWindowThreadProcessId(hwnd)[1]==proc.pid and win32gui.GetWindowText(hwnd)=='DTF Oversætter':
+                win32gui.PostMessage(hwnd,0x10,0,0)
+        win32gui.EnumWindows(close_launcher,None)
+        assert proc.wait(timeout=45)==0, "Application did not close normally"
+        proc=subprocess.Popen([str(INSTALL/"PDFTranslator.exe")],env=local_env)
+        page=workspace(proc)
+        page.wait("document.querySelector('#jobs').innerText.includes('Godkendt')","Approval not preserved after restarting the app",40)
+        page.click("button[data-focus-key$=':review']")
+        page.wait("!document.querySelector('#review-download').hidden", "Approved download unavailable after restart")
+        page.wait("document.querySelector('#review-image')?.naturalWidth > 0", "Restarted preview missing")
+        receipt['full_app_restart']=True
         if live:
             paid = {}
             for p in PROFILE.rglob("*.response.json"):
