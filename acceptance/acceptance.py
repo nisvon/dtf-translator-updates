@@ -232,9 +232,10 @@ def run(live,upload_only=False):
             if upload_only:
                 stored = list(PROFILE.rglob("source.pdf"))
                 assert len(stored) == 1 and sha(stored[0]) == sha(source), "Stored upload differs from selected PDF"
-                page.wait("Array.from(document.querySelectorAll('#jobs button,#review-cancel')).some(b=>b.textContent.includes('Annuller oversættelse') && !b.disabled && b.getClientRects().length)", "Cancel action missing", 30)
-                page.js("Array.from(document.querySelectorAll('#jobs button,#review-cancel')).find(b=>b.textContent.includes('Annuller oversættelse') && !b.disabled && b.getClientRects().length).click()")
-                page.wait("document.querySelector('#jobs').innerText.toLowerCase().includes('annulleret')","Cancellation was not reflected in the document list",90)
+                page.click("#review-cancel")
+                page.wait("document.querySelector('#review-status').innerText.toLowerCase().includes('annulleret')","Review did not confirm cancellation",90)
+                page.click("#review-close")
+                page.wait("document.querySelector('#jobs [data-state=cancelled]')?.innerText.toLowerCase().includes('annulleret')","Cancellation was not reflected in the document list",20)
                 assert stored[0].is_file() and sha(stored[0])==sha(source)
                 receipt.update(mode="upload-probe",cancelled=True,retained_original=True, native_picker=True, upload_notice=message,
                                stored_pdf_sha256=sha(stored[0]))

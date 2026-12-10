@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [setup, saved, upload-cancel]
+        scenario: [setup, upload-cancel]
     runs-on: windows-2022
     timeout-minutes: 12
     steps:

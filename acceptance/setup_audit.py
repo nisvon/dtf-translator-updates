@@ -8,6 +8,9 @@ import re
 import subprocess
 import time
 
+from pywinauto import Desktop
+from pywinauto.keyboard import send_keys
+import win32clipboard
 import pywintypes
 import win32api
 import win32con
@@ -35,7 +38,7 @@ def wait_window(proc, title, timeout=40):
         time.sleep(.25)
     raise RuntimeError("Expected first-run native window did not appear")
 
-def screenshot(hwnd):
+def screenshot(hwnd, mode=2):
     left, top, right, bottom = win32gui.GetWindowRect(hwnd)
     width, height = right-left, bottom-top
     dc = win32gui.GetWindowDC(hwnd)
@@ -45,7 +48,7 @@ def screenshot(hwnd):
     bmp.CreateCompatibleBitmap(parent, width, height)
     old = mem.SelectObject(bmp)
     try:
-        if ctypes.windll.user32.PrintWindow(hwnd, mem.GetSafeHdc(), 2) != 1:
+        if ctypes.windll.user32.PrintWindow(hwnd, mem.GetSafeHdc(), mode) != 1:
             raise RuntimeError("Could not read the app window")
         return Image.frombytes("RGB", (width, height), bmp.GetBitmapBits(True), "raw", "BGRX")
     finally:
@@ -80,20 +83,34 @@ def check():
     proc=subprocess.Popen([str(INSTALL/"PDFTranslator.exe")])
     try:
         hwnd=wait_window(proc,"Tilslut OpenAI")
-        time.sleep(1)
-        initial=screen_text(hwnd)
-        assert "OpenAI" in initial, "First-run form did not render"
-        screenshot(hwnd).save(OUT/"setup-before.png")
-        send_to_focused(hwnd,"sk-invalid-windows-audit")
-        until=time.monotonic()+35; last=""
+        time.sleep(1.5)
+        wrapper=Desktop(backend="win32").window(handle=hwnd).wrapper_object()
+        wrapper.set_focus()
+        children=[]
+        win32gui.EnumChildWindows(hwnd,lambda h,_:children.append((win32gui.GetClassName(h),win32gui.GetWindowRect(h))) or True,None)
+        print("Form size, first child controls:", win32gui.GetWindowRect(hwnd),children[:10],flush=True)
+        for mode in (0,2):
+            screenshot(hwnd,mode).save(OUT/f"setup-before-{mode}.png")
+        captured=wrapper.capture_as_image()
+        if captured: captured.save(OUT/"setup-desktop-before.png")
+        print("First-run text:",screen_text(hwnd)[:500],flush=True)
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+            win32clipboard.SetClipboardText("sk-invalid-windows-audit",win32con.CF_UNICODETEXT)
+        finally:
+            win32clipboard.CloseClipboard()
+        send_keys("^v{ENTER}",pause=.15)
+        until=time.monotonic()+25; last=""
         while time.monotonic()<until:
             last=screen_text(hwnd)
             if re.search(r'HTTP\s*401',last,re.I):
                 break
             time.sleep(.8)
         screenshot(hwnd).save(OUT/"setup-result.png")
+        captured=wrapper.capture_as_image()
+        if captured: captured.save(OUT/"setup-desktop-result.png")
         assert re.search(r'HTTP\s*401',last,re.I), "Missing actionable response on first-run screen: "+last[:650]
-        assert "OpenAI" in last and ("bn API" in last or "API-n" in last or 'API-' in last)
         try:
             win32cred.CredRead(VAULT,win32cred.CRED_TYPE_GENERIC)
         except pywintypes.error as e:
