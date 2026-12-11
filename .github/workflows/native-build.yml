@@ -36,7 +36,7 @@ jobs:
       shell: bash
       working-directory: ${{ github.workspace }}
       env:
-        BUILD_SOURCE_KEY: ${{ secrets.BUILD_SOURCE_KEY_WINDOWS_171 }}
+        BUILD_SOURCE_KEY: ${{ secrets.BUILD_SOURCE_KEY_WINDOWS_172 }}
         RELEASE_TAG: ${{ inputs.version }}
       run: 'set -euo pipefail
 
