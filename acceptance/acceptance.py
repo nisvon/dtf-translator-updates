@@ -180,9 +180,9 @@ def install():
     return expected
 
 
-def run(live,upload_only=False):
+def run(live,upload_only=False,replay=False):
     OUT.mkdir(exist_ok=True)
-    receipt = {"mode": "live" if live else "preflight", "version":"1.7.1"}
+    receipt = {"mode": "live" if live else "preflight", "version":"1.7.2"}
     receipt.update(install())
     source = HERE / "one-page.pdf"
     receipt["source_pdf_sha256"] = sha(source)
@@ -192,25 +192,38 @@ def run(live,upload_only=False):
         assert len(PdfReader(source, strict=True).pages) == 1, "Invalid source PDF cross-reference"
     receipt["original"] = check_pdf(source,False)
     assert not PROFILE.exists(), "Windows profile must be new"
-    key = os.environ.pop("TEST_OPENAI_KEY", "") if live else "sk-no-live-key-preflight"
-    if live and not key.startswith("sk-"):
-        raise ValueError("No OpenAI test credential supplied")
-    win32cred.CredWrite({"Type":win32cred.CRED_TYPE_GENERIC,"TargetName":VAULT,
-                         "CredentialBlob":key,"UserName":"operator",
-                         "Persist":win32cred.CRED_PERSIST_LOCAL_MACHINE},0)
-    del key
+    if replay:
+        assert not live and not upload_only and "TEST_OPENAI_KEY" not in os.environ
+        receipt.update(mode="local-response-replay", paid_api_calls=0)
+    else:
+        key = os.environ.pop("TEST_OPENAI_KEY", "") if live else "sk-no-live-key-preflight"
+        if live and not key.startswith("sk-"):
+            raise ValueError("No OpenAI test credential supplied")
+        win32cred.CredWrite({"Type":win32cred.CRED_TYPE_GENERIC,"TargetName":VAULT,
+                             "CredentialBlob":key,"UserName":"operator",
+                             "Persist":win32cred.CRED_PERSIST_LOCAL_MACHINE},0)
+        del key
     proc = None
     try:
-        # Match a returning customer with their saved key. Isolate QA from model updates.
-        PROFILE.mkdir()
-        (PROFILE/".automatic-layout-local").write_text("automatic-layout-local-v1\n", encoding="utf-8")
-        (PROFILE/"settings.json").write_text(json.dumps({"budget_usd":.20,"auto_model":False}),encoding="utf-8")
-        if not live and not upload_only:
-            with zipfile.ZipFile(HERE/"saved-example.zip") as z:
-                z.extractall(PROFILE)
+        if not replay:
+            # Match a returning customer with their saved key. Isolate QA from model updates.
+            PROFILE.mkdir()
+            (PROFILE/".automatic-layout-local").write_text("automatic-layout-local-v1\n", encoding="utf-8")
+            (PROFILE/"settings.json").write_text(json.dumps({"budget_usd":.20,"auto_model":False}),encoding="utf-8")
+            if not live and not upload_only:
+                with zipfile.ZipFile(HERE/"saved-example.zip") as z:
+                    z.extractall(PROFILE)
         local_env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-address=127.0.0.1 --remote-debugging-port=9347")
+        if replay:
+            from fixture_server import launch
+            events = []
+            local_env.update(launch(TEMP, events))
         proc = subprocess.Popen([str(INSTALL/"PDFTranslator.exe")],env=local_env)
-        page = workspace(proc)
+        if replay:
+            from inspect_settings import complete_setup
+            page = complete_setup(proc, "default-click", events, receipt.copy())
+        else:
+            page = workspace(proc)
         print("Installed workspace ready",flush=True)
         if upload_only:
             import fitz
@@ -220,7 +233,7 @@ def run(live,upload_only=False):
                     many.insert_pdf(one)
                 many.save(expanded)
             source = expanded
-        if live or upload_only:
+        if live or upload_only or replay:
             native_upload(page,source,proc.pid)
             page.click("#translate-button")
             if not upload_only: time.sleep(2)
@@ -242,7 +255,7 @@ def run(live,upload_only=False):
                 (OUT / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
                 print("Fresh upload accepted by the installed app:", message, flush=True)
                 return
-            print("One live upload accepted",flush=True)
+            print("Fresh upload accepted",flush=True)
         else:
             page.click("button[data-focus-key$=':review']")
         page.wait("document.querySelector('#review-image')?.naturalWidth > 0 && !document.querySelector('#review-image').hidden", "Danish draft did not appear",240)
@@ -327,6 +340,14 @@ def run(live,upload_only=False):
         page.wait("!document.querySelector('#review-download').hidden", "Approved download unavailable after restart")
         page.wait("document.querySelector('#review-image')?.naturalWidth > 0", "Restarted preview missing")
         receipt['full_app_restart']=True
+        if replay:
+            assert 'offline_translation' in events and 'offline_review' in events
+            receipt.update(setup_and_document_steps=events)
+            tool = next(INSTALL.rglob('pdftotext.exe'))
+            check = subprocess.run([str(tool), '-enc', 'UTF-8', str(output), '-'], capture_output=True, check=True)
+            assert not check.stderr, check.stderr[:300]
+            assert 'Kontrol af plantemetode' in ' '.join(check.stdout.decode('utf-8').split())
+            receipt.update(independent_pdf_check=True)
         if live:
             paid = {}
             for p in PROFILE.rglob("*.response.json"):
@@ -369,4 +390,4 @@ def doc_has_edit(path):
 
 
 if __name__=="__main__":
-    run(sys.argv[1]=="live",sys.argv[1]=="upload-probe")
+    run(sys.argv[1]=="live",sys.argv[1]=="upload-probe",sys.argv[1]=="replay")

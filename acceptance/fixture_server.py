@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 
-def launch(directory):
+def launch(directory, events):
     name = "api.openai.com"
     key = rsa.generate_private_key(public_exponent=65537,key_size=2048)
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,"DTF local setup fixture")])
@@ -32,15 +32,47 @@ def launch(directory):
     class Count(BaseHTTPRequestHandler):
         def log_message(self,*args):
             pass
-        def do_POST(self):
-            if (self.path != "/v1/responses/input_tokens"
-                    or self.headers.get("Authorization") != "Bearer sk-local-offline-example"):
+        def do_GET(self):
+            if self.path == "/v1/models":
+                events.append("model_list_forbidden")
+                print("Simulating restricted model list access", flush=True)
                 self.send_error(403)
                 return
-            raw=self.rfile.read(int(self.headers['Content-Length']))
-            assert json.loads(raw)["input"] == "Test"
-            print("Synthetic count request handled locally",flush=True)
-            data=b'{"object":"response.input_tokens","input_tokens":3}'
+            self.send_error(404)
+        def do_POST(self):
+            if self.headers.get("Authorization") != "Bearer sk-local-offline-example":
+                self.send_error(403)
+                return
+            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            if self.path == "/v1/responses/input_tokens":
+                events.append("count_accepted" if body["input"] == "Test" else "document_count")
+                result = {"object": "response.input_tokens", "input_tokens": 3 if body["input"] == "Test" else 2000}
+            elif self.path == "/v1/responses":
+                fields = body["text"]["format"]["schema"]["properties"]
+                if "translations" in fields:
+                    ids = fields["translations"]["items"]["properties"]["id"]["enum"]
+                    assert ids == ["p001-b0000", "p001-b0001"]
+                    assert "Water the root ball" in body["input"][0]["content"][0]["text"]
+                    # Only these two rows from the one-page fixture are supported.
+                    payload = {"translations": [
+                        {"id": ids[0], "text": "Træplantning"},
+                        {"id": ids[1], "text": "Vand <b1>rodklumpen</b1>, før træet plantes."}]}
+                    events.append("offline_translation")
+                elif "more_issues" in fields:
+                    payload = {"corrections": [], "uncertainties": [], "more_issues": False}
+                    events.append("offline_review")
+                else:
+                    self.send_error(400)
+                    return
+                result = {"id": "resp_fixture_" + str(len(events)), "status": "completed",
+                          "output": [{"type": "message", "content": [
+                              {"type": "output_text", "text": json.dumps(payload)}]}],
+                          "usage": {"input_tokens": 2000, "output_tokens": 120}}
+            else:
+                self.send_error(404)
+                return
+            print("Local test fixture:", events[-1], flush=True)
+            data = json.dumps(result).encode()
             self.send_response(200)
             self.send_header("Content-Type","application/json")
             self.send_header("Content-Length",str(len(data)))
