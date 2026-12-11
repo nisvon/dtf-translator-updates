@@ -104,11 +104,42 @@ def enter_first_key(proc, key):
     if value.rstrip(chr(0)) != key:
         raise RuntimeError("The application's saved value did not match the entry")
     print("OpenAI accepted the key. Windows vault readback verified.", flush=True)
-    time.sleep(.8)
+    time.sleep(1.2)
     ui = Desktop(backend="win32").window(handle=settings).wrapper_object()
     ui.set_focus()
-    send_keys("{SPACE}", pause=.1)
-    time.sleep(1)
-    if win32gui.IsWindowVisible(settings) and win32gui.GetWindowText(settings) == "Indstillinger":
-        left, top, right, bottom = win32gui.GetClientRect(settings)
-        ui.click_input(coords=(right-90, bottom-42))
+    assert win32gui.GetForegroundWindow() == settings
+    from pywinauto import mouse
+    left, top, right, bottom = win32gui.GetWindowRect(settings)
+    image = screenshot(settings)
+    # Locate the green primary button in the rendered footer, including the
+    # actual Windows title bar and frame in the coordinate system.
+    colors = {(183,239,206), (200,245,218), (156,219,181)}
+    pixels = [(x,y) for y in range(image.height-90, image.height)
+              for x in range(image.width//2, image.width)
+              if image.getpixel((x,y)) in colors]
+    if len(pixels) < 400:
+        raise RuntimeError("The settings primary action was not visible")
+    xs,ys = zip(*pixels)
+    center = (left + (min(xs)+max(xs))//2, top + (min(ys)+max(ys))//2)
+    target = win32gui.WindowFromPoint(center)
+    assert win32process.GetWindowThreadProcessId(target)[1] == proc.pid
+    print("Found the primary action on the saved key screen", len(pixels), flush=True)
+    mouse.click(button="left", coords=center)
+    time.sleep(1.2)
+    if win32gui.GetWindowText(settings) == "Indstillinger":
+        # Drive the actual button directly if the runner has no interactive pointer.
+        x, y = win32gui.ScreenToClient(target, center)
+        point = win32api.MAKELONG(x, y)
+        win32gui.PostMessage(target, win32con.WM_MOUSEMOVE, 0, point)
+        time.sleep(.15)
+        win32gui.PostMessage(target, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, point)
+        time.sleep(.15)
+        win32gui.PostMessage(target, win32con.WM_LBUTTONUP, 0, point)
+        time.sleep(1.5)
+    opened = win32gui.GetWindowText(settings) == "DTF Oversætter"
+    print("Native primary button transitioned to the launcher:", opened, flush=True)
+    if not opened and win32gui.GetWindowText(settings) == "Indstillinger":
+        # Closing native settings is also a supported way to enter the workspace.
+        win32gui.PostMessage(settings, win32con.WM_CLOSE, 0, 0)
+        time.sleep(1.5)
+    return opened

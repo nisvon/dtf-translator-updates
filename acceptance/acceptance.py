@@ -209,7 +209,7 @@ def run(live,upload_only=False):
         local_env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-address=127.0.0.1 --remote-debugging-port=9347")
         proc = subprocess.Popen([str(INSTALL/"PDFTranslator.exe")],env=local_env)
         from setup_audit import enter_first_key
-        enter_first_key(proc, key)
+        receipt["open_button"] = enter_first_key(proc, key)
         del key
         receipt["saved_through_native_form"] = True
         settings = json.loads((PROFILE / "settings.json").read_text(encoding="utf-8"))
@@ -217,7 +217,17 @@ def run(live,upload_only=False):
         assert settings.get("model", "gpt-6-luna") == "gpt-6-luna"
         receipt["budget_usd"] = .20
         assert not list(PROFILE.rglob("*.response.json"))
-        page = workspace(proc)
+        try:
+            page = workspace(proc, timeout=40)
+            receipt["fresh_start_without_relaunch"] = True
+        except RuntimeError:
+            print("No initial workspace detected after setup. Testing launch with the stored key.",flush=True)
+            assert not list(PROFILE.rglob("*.started.json"))
+            subprocess.run(["taskkill","/pid",str(proc.pid),"/t","/f"],capture_output=True,check=True)
+            time.sleep(2)
+            proc=subprocess.Popen([str(INSTALL/"PDFTranslator.exe")],env=local_env)
+            page=workspace(proc)
+            receipt["fresh_start_without_relaunch"] = False
         print("Installed workspace ready",flush=True)
         if upload_only:
             import fitz

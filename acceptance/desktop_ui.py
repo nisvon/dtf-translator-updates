@@ -50,8 +50,8 @@ class Window:
         return self.js("Array.from(document.querySelectorAll('#layout-items option'),o=>[o.value,o.textContent])")
 
 
-def workspace(proc):
-    end = time.monotonic()+120
+def workspace(proc, timeout=120):
+    end = time.monotonic()+timeout
     while time.monotonic() < end:
         assert proc.poll() is None, "installed GUI exited during initialisation"
         try:
