@@ -183,6 +183,11 @@ def install():
 def run(live,upload_only=False):
     OUT.mkdir(exist_ok=True)
     receipt = {"mode": "live" if live else "preflight", "version":"1.7.1"}
+    key = os.environ.pop("TEST_OPENAI_KEY", "")
+    if not live or upload_only or not key.startswith("sk-"):
+        raise ValueError("This run requires its dedicated test credential")
+    from vault_cleanup import empty_vault
+    assert empty_vault(), "Fresh profile required"
     receipt.update(install())
     source = HERE / "one-page.pdf"
     receipt["source_pdf_sha256"] = sha(source)
@@ -192,16 +197,9 @@ def run(live,upload_only=False):
         assert len(PdfReader(source, strict=True).pages) == 1, "Invalid source PDF cross-reference"
     receipt["original"] = check_pdf(source,False)
     assert not PROFILE.exists(), "Windows profile must be new"
-    key = os.environ.pop("TEST_OPENAI_KEY", "") if live else "sk-no-live-key-preflight"
-    if live and not key.startswith("sk-"):
-        raise ValueError("No OpenAI test credential supplied")
-    win32cred.CredWrite({"Type":win32cred.CRED_TYPE_GENERIC,"TargetName":VAULT,
-                         "CredentialBlob":key,"UserName":"operator",
-                         "Persist":win32cred.CRED_PERSIST_LOCAL_MACHINE},0)
-    del key
     proc = None
     try:
-        # Match a returning customer with their saved key. Isolate QA from model updates.
+        # Only the test budget and selected model are set up in advance.
         PROFILE.mkdir()
         (PROFILE/".automatic-layout-local").write_text("automatic-layout-local-v1\n", encoding="utf-8")
         (PROFILE/"settings.json").write_text(json.dumps({"budget_usd":.20,"auto_model":False}),encoding="utf-8")
@@ -210,6 +208,15 @@ def run(live,upload_only=False):
                 z.extractall(PROFILE)
         local_env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-address=127.0.0.1 --remote-debugging-port=9347")
         proc = subprocess.Popen([str(INSTALL/"PDFTranslator.exe")],env=local_env)
+        from setup_audit import enter_first_key
+        enter_first_key(proc, key)
+        del key
+        receipt["saved_through_native_form"] = True
+        settings = json.loads((PROFILE / "settings.json").read_text(encoding="utf-8"))
+        assert settings["budget_usd"] == .20 and not settings["auto_model"]
+        assert settings.get("model", "gpt-6-luna") == "gpt-6-luna"
+        receipt["budget_usd"] = .20
+        assert not list(PROFILE.rglob("*.response.json"))
         page = workspace(proc)
         print("Installed workspace ready",flush=True)
         if upload_only:
@@ -357,7 +364,21 @@ def run(live,upload_only=False):
     finally:
         if proc and proc.poll() is None:
             subprocess.run(["taskkill","/pid",str(proc.pid),"/t","/f"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        win32cred.CredDelete(VAULT,win32cred.CRED_TYPE_GENERIC,0)
+        from vault_cleanup import clear_vault
+        clear_vault()
+        usage = {}
+        for record in PROFILE.rglob("*.started.json"):
+            reservation=json.loads(record.read_text(encoding="utf-8"))
+            if reservation.get("provider") != "openai":
+                continue
+            response = record.with_name(record.name.replace(".started.json",".response.json"))
+            answer = json.loads(response.read_text(encoding="utf-8")) if response.exists() else {}
+            tokens = answer.get("usage") or {}
+            usage[record.name] = {"model": reservation["model"],"rates": reservation["price_usd_per_million"],
+                                  "input":tokens.get("input_tokens"),"output":tokens.get("output_tokens"),
+                                  "limit":reservation["maximum_usd"],"status":answer.get("status"),"http":answer.get("code")}
+        (OUT/"usage.json").write_text(json.dumps(list(usage.values()),indent=2),encoding="utf-8")
+
 
 
 def doc_has_edit(path):

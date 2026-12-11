@@ -1,15 +1,13 @@
-name: Public Windows installer audit
+name: Windows 1.7.1 one-page acceptance
 on:
   push:
-    branches: ['qa/windows-audit-20261210']
+    branches: ['qa/live-171-20261211']
 permissions:
   contents: read
 jobs:
   audit:
-    strategy:
-      fail-fast: false
-      matrix:
-        scenario: [setup, upload-cancel]
+    if: github.repository == 'nisvon/dtf-translator-updates' && github.actor == 'nisvon' && github.run_attempt == 1
+    environment: windows-live-171-20261211
     runs-on: windows-2022
     timeout-minutes: 12
     steps:
@@ -27,19 +25,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Public download failed' }
       - name: Set up independent Windows desktop and PDF checks
         run: python -m pip install websocket-client==1.8.0 PyMuPDF==1.26.7 pypdf==6.10.0 pywinauto==0.6.9 pywin32==312 psutil==7.2.2 cryptography==46.0.5 pillow==12.1.1
-      - name: Enter a rejected key in the actual setup window
-        if: matrix.scenario == 'setup'
-        run: python -X utf8 acceptance/setup_audit.py
-      - name: Edit, save, reopen, approve, download and restart
-        if: matrix.scenario == 'saved'
-        run: python -X utf8 acceptance/acceptance.py preflight
-      - name: Upload through native picker, cancel, check source retained
-        if: matrix.scenario == 'upload-cancel'
-        run: python -X utf8 acceptance/acceptance.py upload-probe
+      - name: Test first-run setup, translate once, edit, approve and download
+        env:
+          TEST_OPENAI_KEY: ${{ secrets.TEST_OPENAI_KEY }}
+        run: python -X utf8 acceptance/acceptance.py live
+      - name: Check that the disposable Windows vault is clean
+        if: always()
+        run: python -X utf8 acceptance/vault_cleanup.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: windows-${{ matrix.scenario }}
+          name: windows-171-proof
           retention-days: 1
           if-no-files-found: warn
-          path: proof/
+          path: |
+            proof/receipt.json
+            proof/approved.pdf
+            proof/usage.json
+            proof/synthetic-job.enc

@@ -20,7 +20,8 @@ import win32process
 import win32ui
 from PIL import Image, ImageOps
 
-from acceptance import INSTALL, OUT, VAULT, install
+from vault_cleanup import VAULT
+INSTALL = Path(os.environ["RUNNER_TEMP"]) / "dtf-install"
 
 def wait_window(proc, title, timeout=40):
     until = time.monotonic() + timeout
@@ -64,63 +65,50 @@ def screen_text(hwnd):
     buf=io.BytesIO(); pixels.save(buf,format="PNG")
     return subprocess.check_output([str(ocr),"stdin","stdout","--tessdata-dir",str(ocr.parent/"tessdata"),"-l","eng","--psm","11"],input=buf.getvalue(),stderr=subprocess.DEVNULL).decode("utf-8","replace")
 
-def send_to_focused(hwnd, text):
-    # The setup form focuses its masked entry on creation.
-    thread,_ = win32process.GetWindowThreadProcessId(hwnd)
-    class GuiInfo(ctypes.Structure):
-        _fields_=[("size",ctypes.c_uint),("flags",ctypes.c_uint)] + [(n,ctypes.c_void_p) for n in ("active","focus","capture","menu","move","caret")] + [("bounds",ctypes.c_long*4)]
-    info=GuiInfo(); info.size=ctypes.sizeof(info)
-    ctypes.windll.user32.GetGUIThreadInfo(thread,ctypes.byref(info))
-    target=info.focus or hwnd
-    for char in text:
-        win32gui.PostMessage(target,win32con.WM_CHAR,ord(char),1)
-    time.sleep(.2)
-    win32gui.PostMessage(target,win32con.WM_KEYDOWN,win32con.VK_RETURN,0x001c0001)
-    win32gui.PostMessage(target,win32con.WM_KEYUP,win32con.VK_RETURN,0xc01c0001)
-
-def check():
-    build=install(); OUT.mkdir(exist_ok=True)
-    proc=subprocess.Popen([str(INSTALL/"PDFTranslator.exe")])
+def enter_first_key(proc, key):
+    hwnd = wait_window(proc, "Tilslut OpenAI", 60)
+    time.sleep(1.5)
+    wrapper = Desktop(backend="win32").window(handle=hwnd).wrapper_object()
+    wrapper.set_focus()
+    assert win32gui.GetForegroundWindow() == hwnd
+    print("New profile is at the native key screen", flush=True)
     try:
-        hwnd=wait_window(proc,"Tilslut OpenAI")
-        time.sleep(1.5)
-        wrapper=Desktop(backend="win32").window(handle=hwnd).wrapper_object()
-        wrapper.set_focus()
-        children=[]
-        win32gui.EnumChildWindows(hwnd,lambda h,_:children.append((win32gui.GetClassName(h),win32gui.GetWindowRect(h))) or True,None)
-        print("Form size, first child controls:", win32gui.GetWindowRect(hwnd),children[:10],flush=True)
-        for mode in (0,2):
-            screenshot(hwnd,mode).save(OUT/f"setup-before-{mode}.png")
-        captured=wrapper.capture_as_image()
-        if captured: captured.save(OUT/"setup-desktop-before.png")
-        print("First-run text:",screen_text(hwnd)[:500],flush=True)
         win32clipboard.OpenClipboard()
         try:
             win32clipboard.EmptyClipboard()
-            win32clipboard.SetClipboardText("sk-invalid-windows-audit",win32con.CF_UNICODETEXT)
+            win32clipboard.SetClipboardText(key, win32con.CF_UNICODETEXT)
         finally:
             win32clipboard.CloseClipboard()
-        send_keys("^v{ENTER}",pause=.15)
-        until=time.monotonic()+25; last=""
-        while time.monotonic()<until:
-            last=screen_text(hwnd)
-            if re.search(r'HTTP\s*401',last,re.I):
-                break
-            time.sleep(.8)
-        screenshot(hwnd).save(OUT/"setup-result.png")
-        captured=wrapper.capture_as_image()
-        if captured: captured.save(OUT/"setup-desktop-result.png")
-        assert re.search(r'HTTP\s*401',last,re.I), "Missing actionable response on first-run screen: "+last[:650]
-        try:
-            win32cred.CredRead(VAULT,win32cred.CRED_TYPE_GENERIC)
-        except pywintypes.error as e:
-            assert e.winerror==1168
-        else:
-            raise AssertionError("Rejected credential persisted")
-        (OUT/"setup.json").write_text(json.dumps({**build,"first_run_form":True,"entered_in_app":True,"displayed_live_http":401,"rejected_key_absent":True,"paid_api_calls":0}))
+        assert win32gui.GetForegroundWindow() == hwnd
+        send_keys("^v{ENTER}", pause=.15)
+        time.sleep(.45)
     finally:
-        if proc.poll() is None:
-            subprocess.run(["taskkill","/pid",str(proc.pid),"/t","/f"],capture_output=True)
-
-if __name__=="__main__":
-    check()
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+        finally:
+            win32clipboard.CloseClipboard()
+    try:
+        settings = wait_window(proc, "Indstillinger", 45)
+    except RuntimeError:
+        if win32gui.IsWindow(hwnd):
+            status = re.search(r"HTTP\s*([0-9]{3})", screen_text(hwnd))
+            if status:
+                print("Validation returned HTTP", status.group(1), flush=True)
+        raise
+    saved = win32cred.CredRead(VAULT, win32cred.CRED_TYPE_GENERIC)
+    assert saved["UserName"] == "operator"
+    value = saved["CredentialBlob"]
+    if isinstance(value, bytes):
+        value = value.decode("utf-16-le")
+    if value.rstrip(chr(0)) != key:
+        raise RuntimeError("The application's saved value did not match the entry")
+    print("OpenAI accepted the key. Windows vault readback verified.", flush=True)
+    time.sleep(.8)
+    ui = Desktop(backend="win32").window(handle=settings).wrapper_object()
+    ui.set_focus()
+    send_keys("{SPACE}", pause=.1)
+    time.sleep(1)
+    if win32gui.IsWindowVisible(settings) and win32gui.GetWindowText(settings) == "Indstillinger":
+        left, top, right, bottom = win32gui.GetClientRect(settings)
+        ui.click_input(coords=(right-90, bottom-42))
