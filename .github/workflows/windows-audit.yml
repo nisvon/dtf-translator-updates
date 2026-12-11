@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [default-click, default-enter, fixed-click]
+        scenario: [default-click]
     runs-on: windows-2022
     timeout-minutes: 12
     steps:

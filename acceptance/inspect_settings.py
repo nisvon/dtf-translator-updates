@@ -28,6 +28,8 @@ try:
         win32clipboard.SetClipboardText("sk-local-offline-example",win32con.CF_UNICODETEXT)
     finally:
         win32clipboard.CloseClipboard()
+    win32gui.SetWindowPos(hwnd,None,156,156,0,0,win32con.SWP_NOSIZE|win32con.SWP_NOZORDER)
+    time.sleep(.5)
     send_keys("^v",pause=.15)
     time.sleep(.5)
     if mode.endswith("click"):
@@ -46,10 +48,16 @@ try:
     ui=Desktop(backend="win32").window(handle=hwnd).wrapper_object()
     ui.set_focus()
     time.sleep(.8)
-    if mode == "fixed-click":
-        screenshot(hwnd).save(OUT / "saved-state.png")
+    work=win32api.GetMonitorInfo(win32api.MonitorFromWindow(hwnd,win32con.MONITOR_DEFAULTTONEAREST))["Work"]
+    rect=win32gui.GetWindowRect(hwnd)
     p=win32gui.ClientToScreen(hwnd,(win32gui.GetClientRect(hwnd)[2]-108,win32gui.GetClientRect(hwnd)[3]-34))
-    print("Button:",p,win32gui.WindowFromPoint(p),flush=True)
+    target=win32gui.WindowFromPoint(p)
+    print("Work area, app, button center, pointer target",work,rect,p,win32gui.GetClassName(target),flush=True)
+    if rect[3]>work[3]:
+        win32gui.SetWindowPos(hwnd, None, rect[0],work[3]-10-(rect[3]-rect[1]),0,0,win32con.SWP_NOSIZE|win32con.SWP_NOZORDER)
+        time.sleep(.5)
+    p=win32gui.ClientToScreen(hwnd,(win32gui.GetClientRect(hwnd)[2]-108,win32gui.GetClientRect(hwnd)[3]-34))
+    print("Position and target after fitting",p,win32gui.GetClassName(win32gui.WindowFromPoint(p)),flush=True)
     mouse.click(button="left",coords=p)
     time.sleep(1.5)
     print("Result:",win32gui.GetWindowText(hwnd),win32gui.IsWindowVisible(hwnd),flush=True)
