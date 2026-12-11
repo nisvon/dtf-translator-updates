@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [setup]
+        scenario: [default-click, default-enter, fixed-click]
     runs-on: windows-2022
     timeout-minutes: 12
     steps:
@@ -28,7 +28,8 @@ jobs:
       - name: Set up independent Windows desktop and PDF checks
         run: python -m pip install websocket-client==1.8.0 PyMuPDF==1.26.7 pypdf==6.10.0 pywinauto==0.6.9 pywin32==312 psutil==7.2.2 cryptography==46.0.5 pillow==12.1.1
       - name: Inspect native settings with a disposable offline entry
-        if: matrix.scenario == 'setup'
+        env:
+          CHECK_MODE: ${{ matrix.scenario }}
         run: python -X utf8 acceptance/inspect_settings.py
       - name: Edit, save, reopen, approve, download and restart
         if: matrix.scenario == 'saved'

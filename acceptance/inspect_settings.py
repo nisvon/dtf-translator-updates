@@ -6,9 +6,11 @@ from pywinauto import mouse
 
 install()
 OUT.mkdir(exist_ok=True)
-PROFILE.mkdir()
-(PROFILE/".automatic-layout-local").write_text("automatic-layout-local-v1\n", encoding="utf-8")
-(PROFILE/"settings.json").write_text(json.dumps({"budget_usd":.20,"auto_model":False}),encoding="utf-8")
+mode=os.environ["CHECK_MODE"]
+if mode == "fixed-click":
+    PROFILE.mkdir()
+    (PROFILE/".automatic-layout-local").write_text("automatic-layout-local-v1\n", encoding="utf-8")
+    (PROFILE/"settings.json").write_text(json.dumps({"budget_usd":.20,"auto_model":False}),encoding="utf-8")
 from fixture_server import launch
 from acceptance import TEMP
 assert "TEST_OPENAI_KEY" not in os.environ
@@ -26,33 +28,26 @@ try:
         win32clipboard.SetClipboardText("sk-local-offline-example",win32con.CF_UNICODETEXT)
     finally:
         win32clipboard.CloseClipboard()
-    send_keys("^v{ENTER}",pause=.15)
+    send_keys("^v",pause=.15)
+    time.sleep(.5)
+    if mode.endswith("click"):
+        left,top,right,bottom=win32gui.GetClientRect(hwnd)
+        mouse.click(button="left",coords=win32gui.ClientToScreen(hwnd,(right-100,bottom-34)))
+    else:
+        send_keys("{ENTER}",pause=.15)
+
     try:
         hwnd=wait_window(proc,"Indstillinger",20)
     except RuntimeError:
         screenshot(hwnd).save(OUT/"setup-error.png")
         raise
+    assert win32cred.CredRead(VAULT,win32cred.CRED_TYPE_GENERIC)["UserName"]=="operator"
     time.sleep(2)
     ui=Desktop(backend="win32").window(handle=hwnd).wrapper_object()
     ui.set_focus()
     time.sleep(.8)
-    for mode in (0,2):
-        image=screenshot(hwnd,mode)
-        image.save(OUT/f"settings-{mode}.png")
-        print(mode,image.size,Counter(image.crop((image.width//2,image.height-90,image.width,image.height)).getdata()).most_common(10),flush=True)
-    capture=ui.capture_as_image()
-    if capture: capture.save(OUT/"settings-screen.png")
-    print("Desktop size:",win32api.GetSystemMetrics(0),win32api.GetSystemMetrics(1))
-    print("Window rect:",win32gui.GetWindowRect(hwnd),flush=True)
-    children=[]
-    def visit(h,_):
-        if win32gui.IsWindowVisible(h):
-            left,top,right,bottom=win32gui.GetWindowRect(h)
-            if (top>=win32gui.GetWindowRect(hwnd)[3]-115 and bottom-top<100):
-                children.append((h,win32gui.GetClassName(h),left,top,right,bottom))
-        return True
-    win32gui.EnumChildWindows(hwnd,visit,None)
-    print("Footer:",children,flush=True)
+    if mode == "fixed-click":
+        screenshot(hwnd).save(OUT / "saved-state.png")
     p=win32gui.ClientToScreen(hwnd,(win32gui.GetClientRect(hwnd)[2]-108,win32gui.GetClientRect(hwnd)[3]-34))
     print("Button:",p,win32gui.WindowFromPoint(p),flush=True)
     mouse.click(button="left",coords=p)
@@ -65,7 +60,9 @@ try:
         screenshot(hwnd).save(OUT / "after-tab.png")
     assert win32gui.GetWindowText(hwnd) == "DTF Oversætter", "Settings did not close"
     page=workspace(proc)
-    print("Working desktop after saving synthetic input",flush=True)
+    page.wait("!document.querySelector('#pdf-file').disabled", "File selection unavailable")
+    print("Working desktop after saving synthetic input",mode,flush=True)
+    (OUT/"passed.json").write_text(json.dumps(dict(mode=mode,both_windows=True,open_button=True,workspace_ready=True)))
 finally:
     subprocess.run(["taskkill","/pid",str(proc.pid),"/t","/f"],capture_output=True)
     try:
