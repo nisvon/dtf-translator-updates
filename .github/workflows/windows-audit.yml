@@ -1,7 +1,7 @@
-name: Windows 1.7.2 customer acceptance
+name: Windows 1.7.3 customer acceptance
 on:
   push:
-    branches: ['qa/windows-setup-1.7.2']
+    branches: ['qa/windows-review-1.7.3']
 permissions:
   contents: write
 jobs:
@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [default-click, default-enter, fixed-click, invalid, replay, saved, upload-cancel]
+        scenario: [default-click, default-enter, fixed-click, invalid, replay, saved, upload-cancel, multi, recovery]
     runs-on: windows-2022
     timeout-minutes: 12
     steps:
@@ -23,7 +23,13 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download v1.7.2 -R nisvon/dtf-translator-updates -p DTF-Oversaetter-Windows-Setup.exe -D package
+        run: gh release download v1.7.3 -R nisvon/dtf-translator-updates -p DTF-Oversaetter-Windows-Setup.exe -D package
+      - name: Get the previous installer to reproduce the interruption before upgrading
+        if: matrix.scenario == 'recovery'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v1.7.2 -R nisvon/dtf-translator-updates -p DTF-Oversaetter-Windows-Setup.exe -D previous
       - name: Set up independent Windows desktop and PDF checks
         run: python -m pip install websocket-client==1.8.0 PyMuPDF==1.26.7 pypdf==6.10.0 pywinauto==0.6.9 pywin32==312 psutil==7.2.2 cryptography==46.0.5 pillow==12.1.1
       - name: Inspect native settings with a disposable offline entry
@@ -40,6 +46,9 @@ jobs:
       - name: Edit, save, reopen, approve, download and restart
         if: matrix.scenario == 'saved'
         run: python -X utf8 acceptance/acceptance.py preflight
+      - name: Review 27 synthetic pages with inline bold and a rejected suggestion
+        if: matrix.scenario == 'multi' || matrix.scenario == 'recovery'
+        run: python -X utf8 acceptance/acceptance.py ${{ matrix.scenario }}
       - name: Upload through native picker, cancel, check source retained
         if: matrix.scenario == 'upload-cancel'
         run: python -X utf8 acceptance/acceptance.py upload-probe
@@ -58,13 +67,13 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download v1.7.2 -R nisvon/dtf-translator-updates -p DTF-Oversaetter-Windows-Setup.exe -D package
+        run: gh release download v1.7.3 -R nisvon/dtf-translator-updates -p DTF-Oversaetter-Windows-Setup.exe -D package
       - name: Install exact x64 download and test on Windows 11
         shell: pwsh
         run: |
           $file = Join-Path $pwd 'package/DTF-Oversaetter-Windows-Setup.exe'
           $hash = (Get-FileHash $file -Algorithm SHA256).Hash
-          if ($hash -ne '052f54f1cd469b5bf5dd2204143d941d77f094ced398b54143b23eadbcdc9cc9') { throw 'Installer mismatch' }
+          if ($hash -ne 'c310c2d66845d701ea5dbb3edd0336261b61cafd4ddcdf87f557be24aaa6b26a') { throw 'Installer mismatch' }
           $os = (Get-CimInstance Win32_OperatingSystem).Caption
           $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
           $sig = (Get-AuthenticodeSignature $file).Status.ToString()

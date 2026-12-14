@@ -18,6 +18,8 @@ import win32process
 from desktop_ui import workspace
 from pywinauto import Desktop
 
+SCENARIO = sys.argv[1] if len(sys.argv)>1 else ""
+MULTI = SCENARIO in ("multi", "recovery")
 HERE = Path(__file__).resolve().parent
 TEMP = Path(os.environ["RUNNER_TEMP"])
 INSTALL = TEMP / "dtf-install"
@@ -35,7 +37,15 @@ def sha(path):
 
 def check_pdf(path, translated):
     with fitz.open(path) as doc:
-        assert len(doc) == 1
+        assert len(doc) == (27 if translated and MULTI else 1)
+        if translated and MULTI:
+            for page in doc:
+                text = " ".join(page.get_text().split())
+                assert "Vand rodklumpen, før træet plantes." in text and "72 gange" not in text, (page.number, text)
+                bold = [s["text"].strip() for b in page.get_text("dict")["blocks"]
+                        for line in b.get("lines", []) for s in line["spans"] if s["text"].strip()
+                        and (s["flags"] & 16 or "bold" in s["font"].lower())]
+                assert bold == ["rodklumpen"], (page.number, bold)
         spans = [s for b in doc[0].get_text("dict")["blocks"] if "lines" in b
                  for line in b["lines"] for s in line["spans"] if s["text"].strip()]
     heavy = [" ".join(s["text"].split()) for s in spans if s["flags"] & 16 or "bold" in s["font"].lower()]
@@ -161,7 +171,7 @@ def native_upload(page, source, pid):
     print("Selected through the native Windows Open dialog", flush=True)
 
 
-def install():
+def install(previous=False):
     package = next((Path.cwd() / "package").glob("*komplet.zip"), None)
     expected = json.loads((HERE / "build.json").read_text())
     if package is None:
@@ -174,7 +184,11 @@ def install():
             with z.open(installer.name) as src, installer.open("wb") as target:
                 import shutil
                 shutil.copyfileobj(src, target)
-    assert sha(installer) == expected["installer"]
+    if previous:
+        installer = Path.cwd() / "previous" / installer.name
+        assert sha(installer) == "052f54f1cd469b5bf5dd2204143d941d77f094ced398b54143b23eadbcdc9cc9"
+    else:
+        assert sha(installer) == expected["installer"]
     subprocess.run([str(installer),"/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR="+str(INSTALL)],check=True)
     assert (INSTALL / "PDFTranslator.exe").is_file()
     return expected
@@ -182,8 +196,8 @@ def install():
 
 def run(live,upload_only=False,replay=False):
     OUT.mkdir(exist_ok=True)
-    receipt = {"mode": "live" if live else "preflight", "version":"1.7.2"}
-    receipt.update(install())
+    receipt = {"mode": "live" if live else "preflight", "version":"1.7.3"}
+    receipt.update(install(previous=SCENARIO=="recovery"))
     source = HERE / "one-page.pdf"
     receipt["source_pdf_sha256"] = sha(source)
     assert receipt["source_pdf_sha256"] == receipt["fixture_sha256"], "PDF checkout changed the fixture bytes"
@@ -217,7 +231,7 @@ def run(live,upload_only=False,replay=False):
         if replay:
             from fixture_server import launch
             events = []
-            local_env.update(launch(TEMP, events))
+            local_env.update(launch(TEMP, events, review_error=MULTI))
         proc = subprocess.Popen([str(INSTALL/"PDFTranslator.exe")],env=local_env)
         if replay:
             from inspect_settings import complete_setup
@@ -225,11 +239,11 @@ def run(live,upload_only=False,replay=False):
         else:
             page = workspace(proc)
         print("Installed workspace ready",flush=True)
-        if upload_only:
+        if upload_only or MULTI:
             import fitz
             expanded = TEMP / "Windows upload and cancel.pdf"
             with fitz.open(source) as one, fitz.open() as many:
-                for _ in range(35):
+                for _ in range(27 if MULTI else 35):
                     many.insert_pdf(one)
                 many.save(expanded)
             source = expanded
@@ -256,10 +270,41 @@ def run(live,upload_only=False,replay=False):
                 print("Fresh upload accepted by the installed app:", message, flush=True)
                 return
             print("Fresh upload accepted",flush=True)
+            if SCENARIO == "recovery":
+                page.wait("document.querySelector('#review-activity-detail')?.textContent.includes('kvalitetskontrol')",
+                          "Previous version did not reproduce the interrupted review", 155)
+                work = next(PROFILE.glob("jobs/*/automatic-layout/processor/language-review.json")).parent
+                assert not (work/"verification.json").exists()
+                report = json.loads((work/"language-review.json").read_text(encoding="utf-8"))
+                assert report["rejected"] and "fixture_incorrect_number" in events and "offline_focused" not in events
+                saved = sha(work/"translations.json")
+                prior = list(events)
+                print("Verified failure on previous installer before PDF verification", flush=True)
+                page.socket.close()
+                def close_old(hwnd, _):
+                    if win32process.GetWindowThreadProcessId(hwnd)[1]==proc.pid and win32gui.GetWindowText(hwnd)=='DTF Oversætter':
+                        win32gui.PostMessage(hwnd,0x10,0,0)
+                win32gui.EnumWindows(close_old,None)
+                assert proc.wait(timeout=45)==0
+                receipt.update(install())
+                proc=subprocess.Popen([str(INSTALL/"PDFTranslator.exe")],env=local_env)
+                page=workspace(proc)
+                page.js("window.confirm = msg => msg.includes('igen') && msg.includes('OpenAI')")
+                page.click('button[data-action="retry"]')
+                page.wait("document.querySelector('#jobs [data-review=draft]')!=null","No draft after upgrade",160)
+                assert sha(work/"translations.json")==saved
+                assert [e for e in events[len(prior):] if e.startswith('offline_')]==[]
+                receipt.update(recovered=True, preserved_text=True, recovery_events=events[len(prior):])
+                print("Recovered original job after update, no new translation", flush=True)
+                page.click("button[data-focus-key$=':review']")
         else:
             page.click("button[data-focus-key$=':review']")
         page.wait("document.querySelector('#review-image')?.naturalWidth > 0 && !document.querySelector('#review-image').hidden", "Danish draft did not appear",240)
         print("Danish draft appeared",flush=True)
+        if MULTI:
+            assert "fixture_incorrect_number" in events
+            assert ("offline_focused" in events) == (SCENARIO=="multi"), events
+            receipt.update(scenario=SCENARIO, pages=27)
         page.click("#review-layout")
         page.wait("document.querySelectorAll('#layout-items option').length","Page editor did not open")
         options=page.options()
@@ -390,4 +435,4 @@ def doc_has_edit(path):
 
 
 if __name__=="__main__":
-    run(sys.argv[1]=="live",sys.argv[1]=="upload-probe",sys.argv[1]=="replay")
+    run(sys.argv[1]=="live",sys.argv[1]=="upload-probe",sys.argv[1]=="replay" or MULTI)

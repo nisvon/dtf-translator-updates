@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 
-def launch(directory, events):
+def launch(directory, events, review_error=False):
     name = "api.openai.com"
     key = rsa.generate_private_key(public_exponent=65537,key_size=2048)
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,"DTF local setup fixture")])
@@ -48,8 +48,13 @@ def launch(directory, events):
                 events.append("count_accepted" if body["input"] == "Test" else "document_count")
                 result = {"object": "response.input_tokens", "input_tokens": 3 if body["input"] == "Test" else 2000}
             elif self.path == "/v1/responses":
-                fields = body["text"]["format"]["schema"]["properties"]
-                if "translations" in fields:
+                fields = body["text"]["format"].get("schema", {}).get("properties", {})
+                prompt = body["input"][0]["content"][0]["text"]
+                if review_error and "Focused context review v2" in prompt:
+                    assert "p001-b0001" in prompt
+                    payload = {"translations": [{"id": "p001-b0001", "text": "Vand rodklumpen, før træet plantes."}]}
+                    events.append("offline_focused")
+                elif "translations" in fields:
                     ids = fields["translations"]["items"]["properties"]["id"]["enum"]
                     assert ids == ["p001-b0000", "p001-b0001"]
                     assert "Water the root ball" in body["input"][0]["content"][0]["text"]
@@ -60,6 +65,10 @@ def launch(directory, events):
                     events.append("offline_translation")
                 elif "more_issues" in fields:
                     payload = {"corrections": [], "uncertainties": [], "more_issues": False}
+                    if review_error and "p001-b0001" in prompt:
+                        payload["corrections"] = [{"id": "p001-b0001", "text": "Vand rodklumpen 72 gange.",
+                                                   "reason": "Synthetic correction introducing an incorrect number"}]
+                        events.append("fixture_incorrect_number")
                     events.append("offline_review")
                 else:
                     self.send_error(400)
