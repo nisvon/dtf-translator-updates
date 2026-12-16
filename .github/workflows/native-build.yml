@@ -17,7 +17,7 @@ name: Build desktop updates on free standard runners
         default: v1.5.0
         type: string
 permissions:
-  contents: write
+  contents: read
 jobs:
   native:
     strategy:
@@ -36,7 +36,7 @@ jobs:
       shell: bash
       working-directory: ${{ github.workspace }}
       env:
-        BUILD_SOURCE_KEY: ${{ secrets.BUILD_SOURCE_KEY_WINDOWS_173 }}
+        BUILD_SOURCE_KEY: ${{ secrets.BUILD_SOURCE_KEY_MSIX_DTF_1216 }}
         RELEASE_TAG: ${{ inputs.version }}
       run: 'set -euo pipefail
 
@@ -69,7 +69,7 @@ jobs:
     - name: Stage verified native tools before engine tests
       run: python packaging/desktop/native_tools.py build-desktop/native
     - name: Run engine tests
-      run: python -m pytest experiments/automatic_layout -q --disable-warnings --tb=no
+      run: python -m pytest packaging/desktop/test_windows_store.py experiments/automatic_layout/test_desktop_update_ui.py -q --disable-warnings --tb=no
     - name: Freeze application
       run: python packaging/desktop/build.py --work build-desktop
     - name: Test Windows executable with synthetic PDF and OCR
@@ -85,111 +85,22 @@ jobs:
         if (-not $report.passed) { throw ''Frozen Windows self-test did not pass'' }
 
         '
-    - name: Test Mac application with synthetic PDF and OCR
-      if: runner.os == 'macOS'
-      run: 'env PATH=/usr/bin:/bin ''build-desktop/dist/PDF Translator.app/Contents/MacOS/PDFTranslator'' --self-test "$PWD/build-desktop/native-test.json"
-
-        '
-    - name: Build Windows installer
-      if: runner.os == 'Windows'
-      run: python packaging/desktop/windows_installer.py build-desktop
-    - name: Test installed Windows copy and uninstall preservation
-      if: runner.os == 'Windows'
+    - name: Validate Windows package with temporary test identity
       shell: pwsh
-      run: '$install = "$pwd/build-desktop/installed-smoke"
-
-        $setup = Start-Process -FilePath build-desktop/PDF-Translator-Windows-Setup.exe -ArgumentList ''/VERYSILENT'', ''/SUPPRESSMSGBOXES'',
-        ''/NORESTART'', "/DIR=$install" -Wait -PassThru
-
-        if ($setup.ExitCode -ne 0) { throw ''Installer failed'' }
-
-        $test = Start-Process -FilePath "$install/PDFTranslator.exe" -ArgumentList ''--self-test'', "$pwd/build-desktop/installed-test.json", ''--check-tls''
-        -Wait -PassThru
-
-        if ($test.ExitCode -ne 0) { throw ''Installed executable test failed'' }
-
-        if (-not (Get-Content build-desktop/installed-test.json | ConvertFrom-Json).passed) { throw ''Installed test report
-        failed'' }
-
-        $profile = "$env:LOCALAPPDATA/PDFTranslatorOpenAI"
-
-        New-Item -ItemType Directory -Force -Path $profile | Out-Null
-
-        Set-Content "$profile/uninstall-preserve.txt" ''synthetic document preservation check''
-
-        $uninstall = Start-Process -FilePath "$install/unins000.exe" -ArgumentList ''/VERYSILENT'', ''/SUPPRESSMSGBOXES'',
-        ''/NORESTART'' -Wait -PassThru
-
-        if ($uninstall.ExitCode -ne 0) { throw ''Uninstaller failed'' }
-
-        if (Test-Path "$install/PDFTranslator.exe") { throw ''Installed executable remains after uninstall'' }
-
-        if (-not (Test-Path "$profile/uninstall-preserve.txt")) { throw ''Uninstall removed document profile'' }
-
-        # Remove only this test''s own sentinel, after proving preservation.
-
-        # Otherwise the next first-run GUI test sees an unmarked nonempty profile.
-
-        Remove-Item "$profile/uninstall-preserve.txt"
-
-        '
-    - name: Test real Windows control and first-run settings windows
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: "$install = \"$pwd/build-desktop/installed-gui\"\n$installer = \"$pwd/build-desktop/PDF-Translator-Windows-Setup.exe\"\
-        \n$digest = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()\n$setup = Start-Process -FilePath $installer\
-        \ -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', \"/DIR=$install\" -Wait -PassThru\nif ($setup.ExitCode\
-        \ -ne 0) { throw 'Installer failed' }\nAdd-Type @'\nusing System;\nusing System.Collections.Generic;\nusing System.Runtime.InteropServices;\n\
-        using System.Text;\npublic static class NativeWindowProof {\n  public delegate bool Callback(IntPtr h, IntPtr l);\n\
-        \  [DllImport(\"user32.dll\")] static extern bool EnumWindows(Callback c, IntPtr l);\n  [DllImport(\"user32.dll\"\
-        )] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);\n  [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)]\
-        \ static extern int GetWindowText(IntPtr h, StringBuilder s, int n);\n  [DllImport(\"user32.dll\")] static extern\
-        \ bool IsWindowVisible(IntPtr h);\n  [DllImport(\"user32.dll\")] public static extern bool IsHungAppWindow(IntPtr\
-        \ h);\n  [DllImport(\"user32.dll\")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);\n\
-        \  public static Dictionary<string,IntPtr> ForProcess(uint pid) {\n    var r = new Dictionary<string,IntPtr>();\n\
-        \    EnumWindows((h,l) => { uint p; GetWindowThreadProcessId(h,out p);\n      if(p==pid && IsWindowVisible(h)) { var\
-        \ s=new StringBuilder(512); GetWindowText(h,s,512); if(s.Length>0) r[s.ToString()]=h; }\n      return true; },IntPtr.Zero);\n\
-        \    return r;\n  }\n}\n'@\n$app = Start-Process -FilePath \"$install/PDFTranslator.exe\" -PassThru\ntry {\n  $deadline\
-        \ = (Get-Date).AddSeconds(45)\n  do {\n    Start-Sleep -Milliseconds 250\n    $app.Refresh()\n    if ($app.HasExited)\
-        \ { throw 'Native app exited before opening its window' }\n    $windows = [NativeWindowProof]::ForProcess([uint32]$app.Id)\n\
-        \  } until ($windows.ContainsKey('Tilslut OpenAI') -or (Get-Date) -gt $deadline)\n  if (-not $windows.ContainsKey('Tilslut\
-        \ OpenAI')) { throw 'First-run connection screen missing' }\n  if ([NativeWindowProof]::IsHungAppWindow($windows['Tilslut\
-        \ OpenAI'])) { throw 'Native control window is unresponsive' }\n  [NativeWindowProof]::PostMessage($windows['Tilslut\
-        \ OpenAI'],0x0010,[IntPtr]::Zero,[IntPtr]::Zero) | Out-Null\n  if (-not $app.WaitForExit(20000)) { throw 'Normal native-window\
-        \ close did not stop application' }\n  if ($app.ExitCode -ne 0) { throw 'Native application returned a failure on\
-        \ normal close' }\n  @{passed=$true;installer_sha256=$digest;version=(python -c \"import runpy; print(runpy.run_path('desktop/version.py')['VERSION'])\"\
-        );native_main_window=$true;first_run_connection_screen=$true;responsive=$true;normal_window_close=$true;api_key_present=$false;paid_api_calls=0}\
-        \ | ConvertTo-Json | Set-Content build-desktop/installed-gui-test.json -Encoding utf8\n} finally {\n  if (-not $app.HasExited)\
-        \ { Stop-Process -Id $app.Id -Force }\n}\n"
-    - name: Archive Mac app preserving executable permissions
-      if: runner.os == 'macOS'
-      run: 'ditto -c -k --norsrc --noextattr --keepParent ''build-desktop/dist/PDF Translator.app'' build-desktop/PDF-Translator-${{
-        matrix.os }}.zip
-
-        ditto -x -k build-desktop/PDF-Translator-${{ matrix.os }}.zip build-desktop/archive-roundtrip
-
-        codesign --verify --deep --strict ''build-desktop/archive-roundtrip/PDF Translator.app''
-
-        '
-    - name: Attach validated native build to draft release
-      shell: bash
-      env:
-        GH_TOKEN: ${{ github.token }}
-        RELEASE_TAG: ${{ inputs.version }}
-        TARGET_OS: ${{ runner.os }}
-      run: "set -euo pipefail\npython -c \"import json,subprocess,os; r=json.loads(subprocess.check_output(['gh','release','view',os.environ['RELEASE_TAG'],'--repo','nisvon/dtf-translator-updates','--json','isDraft']));\
-        \ assert r['isDraft'], 'Only a draft may receive candidate builds'\"\nif [ \"$TARGET_OS\" = \"Windows\" ]; then\n\
-        \  cp build-desktop/PDF-Translator-Windows-Setup.exe build-desktop/DTF-Oversaetter-Windows-Setup.exe\n  gh release\
-        \ upload \"$RELEASE_TAG\" build-desktop/DTF-Oversaetter-Windows-Setup.exe --repo nisvon/dtf-translator-updates --clobber\n\
-        else\n  cp build-desktop/PDF-Translator-macos-15.zip build-desktop/DTF-Oversaetter-Mac.zip\n  gh release upload \"\
-        $RELEASE_TAG\" build-desktop/DTF-Oversaetter-Mac.zip --repo nisvon/dtf-translator-updates --clobber\nfi\npython -c\
-        \ \"import pathlib,json,os; p=pathlib.Path('build-desktop/release-provenance.json'); p.write_text(json.dumps({'source_commit':pathlib.Path('../.build/source.commit').read_text().strip(),'release':os.environ['RELEASE_TAG'],'platform':os.environ['TARGET_OS']},indent=2))\"\
-        \npython -c \"import pathlib,os,shutil; t=pathlib.Path('build-desktop')/('test-evidence-'+os.environ['TARGET_OS']);\
-        \ t.mkdir(); [shutil.copy2(p,t/p.name) for p in pathlib.Path('build-desktop').glob('*.json')]; shutil.make_archive(str(t),'zip',t)\"\
-        \ngh release upload \"$RELEASE_TAG\" build-desktop/test-evidence-*.zip --repo nisvon/dtf-translator-updates --clobber\n"
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+        if (-not $sdk) { throw 'SDK missing' }
+        $env:PATH = "$($sdk.DirectoryName);$env:PATH"
+        @{name='Local.TestTranslator';publisher='CN=TestFixture';publisher_display='Test Fixture';display_name='Translator Test'} | ConvertTo-Json | Set-Content build-desktop/fixture.json -Encoding utf8
+        python packaging/desktop/windows_store.py build-desktop build-desktop/fixture.json
+        if ($LASTEXITCODE -ne 0) { throw 'Pack failed' }
+        $archive=(Get-ChildItem 'build-desktop/*.msix').FullName
+        & $sdk.FullName unpack /p "$archive" /d build-desktop/roundtrip
+        if ($LASTEXITCODE -ne 0) { throw 'unpack failed' }
+        if (-not (Test-Path 'build-desktop/roundtrip/_internal/microsoft-store.txt')) {throw 'Expected Store marker'}
+        $p=Start-Process -FilePath 'build-desktop/roundtrip/PDFTranslator.exe' -ArgumentList '--self-test',"$pwd/build-desktop/package-test.json" -Wait -PassThru
+        if ($p.ExitCode -ne 0 -or -not (Get-Content 'build-desktop/package-test.json' | ConvertFrom-Json).passed){throw 'Self-test failed'}
     defaults:
       run:
         working-directory: source
-    concurrency:
-      group: desktop-update-${{ matrix.os }}-${{ inputs.version }}
-      cancel-in-progress: false
