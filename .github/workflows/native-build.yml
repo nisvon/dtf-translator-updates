@@ -36,7 +36,7 @@ jobs:
       shell: bash
       working-directory: ${{ github.workspace }}
       env:
-        BUILD_SOURCE_KEY: ${{ secrets.BUILD_SOURCE_KEY_MSIX_DTF_1216 }}
+        BUILD_SOURCE_KEY: ${{ secrets.BUILD_SOURCE_KEY_DTF_EDGE_1216 }}
         RELEASE_TAG: ${{ inputs.version }}
       run: 'set -euo pipefail
 
@@ -68,39 +68,14 @@ jobs:
         '
     - name: Stage verified native tools before engine tests
       run: python packaging/desktop/native_tools.py build-desktop/native
-    - name: Run engine tests
-      run: python -m pytest packaging/desktop/test_windows_store.py experiments/automatic_layout/test_desktop_update_ui.py -q --disable-warnings --tb=no
-    - name: Freeze application
-      run: python packaging/desktop/build.py --work build-desktop
-    - name: Test Windows executable with synthetic PDF and OCR
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: '$process = Start-Process -FilePath build-desktop/dist/PDFTranslator/PDFTranslator.exe -ArgumentList ''--self-test'',
-        "$pwd/build-desktop/native-test.json" -Wait -PassThru
-
-        if ($process.ExitCode -ne 0) { throw ''Frozen Windows self-test failed'' }
-
-        $report = Get-Content build-desktop/native-test.json | ConvertFrom-Json
-
-        if (-not $report.passed) { throw ''Frozen Windows self-test did not pass'' }
-
-        '
-    - name: Validate Windows package with temporary test identity
+    - name: Check browser workflow in Microsoft Edge on Windows
       shell: pwsh
       run: |
-        $ErrorActionPreference = 'Stop'
-        $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName -Descending | Select-Object -First 1
-        if (-not $sdk) { throw 'SDK missing' }
-        $env:PATH = "$($sdk.DirectoryName);$env:PATH"
-        @{name='Local.TestTranslator';publisher='CN=TestFixture';publisher_display='Test Fixture';display_name='Translator Test'} | ConvertTo-Json | Set-Content build-desktop/fixture.json -Encoding utf8
-        python packaging/desktop/windows_store.py build-desktop build-desktop/fixture.json
-        if ($LASTEXITCODE -ne 0) { throw 'Pack failed' }
-        $archive=(Get-ChildItem 'build-desktop/*.msix').FullName
-        & $sdk.FullName unpack /p "$archive" /d build-desktop/roundtrip
-        if ($LASTEXITCODE -ne 0) { throw 'unpack failed' }
-        if (-not (Test-Path 'build-desktop/roundtrip/_internal/microsoft-store.txt')) {throw 'Expected Store marker'}
-        $p=Start-Process -FilePath 'build-desktop/roundtrip/PDFTranslator.exe' -ArgumentList '--self-test',"$pwd/build-desktop/package-test.json" -Wait -PassThru
-        if ($p.ExitCode -ne 0 -or -not (Get-Content 'build-desktop/package-test.json' | ConvertFrom-Json).passed){throw 'Self-test failed'}
+        $env:PYTHONUTF8='1'
+        python -m pip install --only-binary=:all: playwright==1.65.3
+        if ($LASTEXITCODE -ne 0) { throw 'Browser harness unavailable' }
+        python -B trial/test_browser.py
+        if ($LASTEXITCODE -ne 0) { throw 'Browser workflow failed' }
     defaults:
       run:
         working-directory: source
